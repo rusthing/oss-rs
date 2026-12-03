@@ -1,127 +1,184 @@
-# OSS-RS
+# oss-rs
 
-一个基于 Rust 的对象存储服务系统，提供类似于阿里云 OSS 的功能。该项目使用 Actix-web 作为 Web 框架，SeaORM 作为数据库 ORM，支持文件上传、下载、预览等功能。
+对象存储服务：文件上传 / 下载 / 预览（支持 Range）、存储桶与引用管理、按内容去重（秒传）。
 
-## 功能特性
+服务本体**不做令牌验签、不做权限点** —— 鉴权交给网关，oss 只负责「身份透传 + 存文件」。
 
-- 文件上传、下载和预览
-- 存储桶（Bucket）管理
-- 对象引用管理
-- RESTful API 接口
-- Swagger UI 文档支持
-- 支持 Range 请求的断点续传和流媒体播放
-- 文件哈希校验确保数据完整性
-- 基于 IDWorker 的分布式 ID 生成
+基于 [robotech-rs](../robotech-rs) 框架（axum + sea-orm），与 syn / dtw / jobx 等仓同一套分层宏：
+`mo` → `dto` → `vo` → `dao` → `svc` → `ctrl` → `router`。
 
-## 技术栈
+## 仓库结构
 
-- [Rust](https://www.rust-lang.org/) - 编程语言
-- [Actix-web](https://actix.rs/) - Web 框架
-- [SeaORM](https://www.sea-ql.org/SeaORM/) - 数据库 ORM
-- [PostgreSQL](https://www.postgresql.org/) - 数据库
-- [Tokio](https://tokio.rs/) - 异步运行时
-- [Serde](https://serde.rs/) - 序列化/反序列化
-- [Utoipa](https://github.com/juhaku/utoipa) - API 文档生成
+| 目录 | 内容 |
+|---|---|
+| `oss-api` | 契约层：`mo`（实体）/ `dto` / `vo`。服务端与客户端共用，加字段只改这里 |
+| `oss-api-client` | 调用方用的 HTTP 客户端（CRUD 由 `#[feign]` 生成，文件接口手写） |
+| `oss-svr` | 服务本体：`dao` / `svc` / `web`（ctrl、router、api_doc）/ `wkr` / `config` |
+| `model/` | PowerDesigner 模型（`.pdm` / `.ldm`）与导出的建表脚本 —— **库结构的唯一事实来源** |
+| `doc/` | 建模指南、升级数据库、手工测试文件上传 |
 
-## 项目结构
+## 快速开始
 
+前置：PostgreSQL。迁移在启动时由 `db_migrate!` 自动执行，不需要手工建表。
+
+```bash
+# 本地开发：免登录，操作人固定 user_id = 0
+APP_PROFILE=dev cargo run
+
+# 生产：要求 X-User-Id（由网关注入），缺了就是 401
+APP_PROFILE=prod cargo run
 ```
-src/
-├── api/              # API 接口层
-├── base/             # 基础模块
-├── cst/              # 常量定义
-├── dao/              # 数据访问层
-├── model/            # 数据模型
-├── ro/               # 返回结果对象
-├── config/           # 配置管理
-├── svc/              # 业务逻辑层
-├── to/               # 传输对象
-├── utils/            # 工具类
-└── vo/               # 视图对象
-```
+
+- 配置文件默认取**与二进制同名**的 `oss-svr.toml`，可用 `-c <path>` 指定。
+- 命令行：`-c/--config-file`、`-p/--port`、`-s/--signal`（`start` 默认 / `restart` / `stop` / `kill`）。
+- 健康检查 `GET /actuator/health`（默认暴露，供 Consul 探活）；API 文档 `GET /swagger-ui/`。
+
+### 环境变量
+
+配置源的环境变量前缀是 `APP`，但**只有顶层键**能被覆盖（如 `APP_PROFILE`）。
+`[db]`、`[web]` 这类嵌套段只能改配置文件或走配置中心 —— 框架没设层级分隔符，
+嵌套键要求环境变量名里带 `.`，shell 里写不出来。
+
+## 鉴权与部署位置
+
+oss 假设自己跑在 gatex 网关后面，只认一个头 `X-User-Id`：
+
+| 场景 | 行为 |
+|---|---|
+| `APP_PROFILE=dev` | 免登录，操作人固定 `0`，并**覆盖**请求里自带的 `X-User-Id`（否则本地调试还能伪造，免登录就成了越权） |
+| 其它（缺省即 `prod`） | 缺 `X-User-Id` 或值非法 → 401 |
+| `/oss/file/download/*`、`/oss/file/preview/*` | **匿名放行**。这两个 URL 由 `<img src>` / `<a download>` / iframe 直接打开，浏览器不会带自定义头 |
+
+放行名单写在 `oss-svr/src/web/auth.rs` 的 `CONTENT_PATH_PREFIXES`，有单测守着
+（`router_gates_business_routes_but_not_content_urls` 用 `tower::oneshot` 打真实请求，
+同时验证「中间件挂上了」与「名单生效」）。
+
+`profile` 只接受 `dev` / `test` / `prod`，拼错会让进程**启动失败**，而不是悄悄退回某个分支。
+也**不要**把 `profile = "dev"` 写进 `oss-svr.toml`：那等于所有镜像默认免登录，
+生产漏配一次就是一个没有门槛的存储服务。
+
+## API
+
+三组 CRUD（由 `#[router(crud)]` 生成，路径前缀来自路由结构体名）+ 三个文件接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST / PUT | `/oss/bucket` | 新建 / 修改存储桶 |
+| DELETE | `/oss/bucket/{id}` | 删除存储桶 |
+| DELETE | `/oss/bucket/cascade/{id}` | 级联删除（连同桶内引用） |
+| GET | `/oss/bucket/{id}`、`/list`、`/page`、`/count`、`/ex/{id}` | 查询 |
+| — | `/oss/obj`、`/oss/obj-ref` | 同上（物理对象 / 引用） |
+| POST | `/oss/file/upload/{bucket}` | 上传（multipart） |
+| GET | `/oss/file/download/{obj_id}` | 下载（`attachment`） |
+| GET | `/oss/file/preview/{obj_id}` | 预览（`inline`，支持 Range） |
+
+`{obj_id}` 形如 `1234567890123456789.jpg`：数字是**引用 id**，后缀可省略
+（非预览类型的下载地址本来就不带后缀）。完整清单以 Swagger 为准。
+
+## 上传协议
+
+`POST /oss/file/upload/{bucket}`，`multipart/form-data`：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `fileName` | 否\* | 用户可见的文件名，决定扩展名与能否预览 |
+| `hash` | 否 | 内容 SHA-256（小写 hex）。给了就校验，不符则拒收并删掉已写入的文件 |
+| `size` | 否 | 字节数。给了就校验 |
+| `file` | 见下 | 文件内容，**必须放在最后一个字段** |
+
+\* 不传 `fileName` 时退回 part 自带的文件名；两者都没有则报「上传文件没有文件名」。
+
+### 秒传
+
+不带 `file`、只带 `fileName` + `hash` + `size`：服务端按 `(size, hash)` 查已有对象，
+命中就直接建一条新引用并返回「上传成功（秒传）」，**一个字节都不收**；
+没命中则报错，调用方要退回带 `file` 的真实上传。客户端对应 `OssFileApiClient::upload_instant`。
+
+> 秒传信任客户端声明的 `hash` / `size`。这与 S3 的 `CompleteMultipartUpload` 是同一个取舍：
+> 服务端没有独立算出指纹的办法，除非把整个文件再传一遍，那样秒传本身就不存在了。
+>
+> 带 `file` 的路径相反：**一律以服务端实际收到的字节为准**，不会「看到声明的 hash 命中就提前
+> 返回、根本不读 body」。想省带宽走秒传，想省磁盘本来也省不了 —— 内容反正已经发过来了。
+
+## 存储与一致性
+
+落盘路径：`<APP_DIR>/<file-root-dir>/<bucket>/<file-dir-format>/<obj_id>`。
+默认 `storage/` + `%Y/%m/%d/%H`；本仓 `oss-svr.toml` 配的是 `%Y/%m/%d`。
+
+### 上传的事务边界
+
+文件系统与数据库没有共同事务，所以**文件 I/O 不在任何数据库事务里**：
+
+1. 短事务：插 `oss_obj` 占位行（`completed = false`，`hash` / `size` 仍为 NULL）
+2. 无事务：把字节流写进最终路径，边写边算 SHA-256 与大小
+3. 短事务：命中已有对象 → 删掉自己这份、引用指向对方、删占位行；
+   否则补 `hash` / `size`、置 `completed = true`、建 `oss_obj_ref`
+
+占位行的 `hash` 是 NULL，所以既不会被去重查询命中（那是按 hash + size 查的），
+也不会撞 `(size, hash)` 唯一约束（Postgres 的唯一索引不约束 NULL）。
+
+任何一步失败留下的都是「`completed = false` 且没有引用」的行，孤儿清理认得它。
+反过来「先写文件、后建行」一旦崩溃，留下的是**没有任何行指向的文件** —— 那种垃圾没人能发现。
+
+### 孤儿清理
+
+`oss_obj` 会积下没人引用的行（并发上传同一份内容时，后完成的那一方会把引用指向对方，
+自己那行就再没人引用）。`wkr/orphan_wkr.rs` 把它注册成 jobx 计划任务，默认每小时清一页（500 条）。
+
+- 依赖 `[redis]`（执行器收任务）与 `[api.jobx]`（注册计划）；**缺任一项只 warn 跳过**，
+  上传下载不受影响。
+- `min-age-duration`（默认 10 分钟）是**安全阀**：只清「创建超过这个时长」的行，
+  避免在「占位行已提交、文件还在写」的窗口里删掉正在上传的文件。**别改成 0。**
+- 参数在 `[oss-clean-job]`，默认就注册，不写这一段也按默认值跑。
+- 单条失败不终止整轮：删不掉的留到下一轮，不会丢。
 
 ## 数据模型
 
-### OssBucket（存储桶）
-存储桶是对象存储的容器，用于存放对象。
+| 表 | 作用 | 关键约束 |
+|---|---|---|
+| `oss_bucket` | 存储桶，可禁用 | `ak_name_oss_bucket` |
+| `oss_obj` | 物理对象，一条记录 = 磁盘上一份文件 | `ak_path_oss_obj`；`ak_size_and_hash_oss_obj`（去重靠它）；`idx_oss_obj_create_ms`（孤儿清理走这条索引） |
+| `oss_obj_ref` | 引用，用户看到的「文件」 | `ak_download_url_oss_obj_ref`；`obj_id` 外键指向 `oss_obj` |
 
-### OssObj（对象）
-对象是存储的基本单位，每个对象包含元数据和数据。
+一份内容（`oss_obj`）可以被多条引用共用：删引用不动文件，删对象才删文件。
 
-### OssObjRef（对象引用）
-对象引用用于关联存储桶和对象，并保存额外的元数据。
+## 改库结构
 
-## API 接口
+**从模型改起**，不要直接写迁移：
 
-项目提供完整的 RESTful API 接口，包括：
+1. 改 `model/oss-pgsql.pdm` —— 物理模型：字段、索引、约束
+2. 同步 `model/create-table-pgsql.sql` —— PD 导出的建表脚本
+3. 新增 `oss-svr/migrations/pgsql/<时间戳>_alter-table.sql` —— 把已存在的库收敛过去
 
-1. 存储桶管理接口：
-   - 创建存储桶
-   - 修改存储桶
-   - 删除存储桶
-   - 获取存储桶信息
+索引与约束只落在 PDM，不落 LDM（逻辑模型不承载物理索引，`grep o:Index model/oss.ldm` 为 0）。
+唯一约束名必须能被框架回查：单列 `ak_{列名}_{表名}`，复合 `ak_{列1_and_列2}_{表名}`。
+名字对不上不会 500（`dao_error` 会兜底成「约束 ak_xxx」），但排查时看不出是哪一列。
 
-2. 对象管理接口：
-   - 上传对象
-   - 下载对象
-   - 预览对象
-   - 删除对象
+迁移在**事务内**执行，所以用不了 `CREATE INDEX CONCURRENTLY`。大表先手工并发建好同名索引，
+迁移里的 `if not exists` 会自动跳过。建模操作细节见 `doc/PowerDesigner建模指南/PowerDesigner建模指南.adoc`。
 
-3. 对象引用接口：
-   - 创建引用
-   - 修改引用
-   - 删除引用
-   - 获取引用信息
+## 质量门
 
-API 文档可通过 Swagger UI 访问：`http://localhost:端口/swagger-ui/`
-
-## 配置文件
-
-项目使用 TOML 格式的配置文件（默认为 `oss-rs.toml`）：
-
-```toml
-[oss]
-file-dir-format = "%Y/%m/%d"           # 文件存储目录格式
-upload-buffer-size = "2MiB"            # 上传缓冲区大小
-download-buffer-size = "2MiB"          # 下载缓冲区大小
-
-[db]
-url = "postgres://ossrs:ossrs@127.0.0.1/ossrs"  # 数据库连接URL
+```bash
+cargo check    --workspace --all-targets --offline
+cargo test     --workspace --offline
+cargo clippy   --workspace --all-targets --offline -- -D warnings
+cargo metadata --offline --locked
 ```
 
-> ID 生成器（雪花算法）不再需要配置：框架启动时自动从注册中心分配 `node`，
-> 其余参数走默认值。只有需要覆盖默认 epoch 或固定 `node` 时才加 `[id-worker]` 段。
+`Cargo.lock` 已提交：应用仓要锁依赖，否则重新编译会拿到与验证时不同的框架版本。
+本地联调 robotech / idworker / wheel-rs 靠根 `Cargo.toml` 的 `[patch.crates-io]` 指路径，
+`--offline` 才不会去 crates.io 拉 `1.17.0` 的发布版。
 
-## 环境要求
+## 两个手写文件（为什么不用宏）
 
-- Rust 2024 edition
-- PostgreSQL 数据库
-- 系统环境变量配置
+| 文件 | 为什么手写 |
+|---|---|
+| `oss-svr/src/svc/oss_file_svc.rs` | `#[svc]` 生成的是**单表 CRUD**；上传 / 下载不是 CRUD —— 要读 multipart、写磁盘、自己划事务边界。它做的是**编排**三个生成的 svc（`OssBucketSvc` / `OssObjSvc` / `OssObjRefSvc`），不是替代它们 |
+| `oss-api-client/src/api_client/oss_file_api_client.rs` | `#[feign]` 按实体名生成一组 `XxxDto` 的 CRUD 方法，而上传是 multipart、下载返回字节流，两者都不在宏的模型里 |
 
-## 安装和运行
-
-1. 克隆项目：
-   ```bash
-   git clone <项目地址>
-   cd oss-rs
-   ```
-
-2. 配置数据库：
-   确保 PostgreSQL 数据库运行正常，并根据配置文件设置正确的连接信息。
-
-3. 运行项目：
-   ```bash
-   cargo run
-   ```
-
-4. 访问服务：
-   服务默认运行在 `http://localhost:端口`，具体端口在配置文件中设置。
-
-## 命令行参数
-
-- `-c, --config-file <config-file>`: 指定配置文件路径
-- `-p, --port <port>`: 指定 Web 服务器端口
+其余 `*Svc` / `*Ctrl` / `*Router` / `*ApiClient` 全部由宏生成，不要手写。
 
 ## 许可证
 
-本项目采用 MIT 许可证，详情请见 [LICENSE](LICENSE) 文件。
+MIT，详见 [LICENSE](LICENSE)。

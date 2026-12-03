@@ -44,9 +44,9 @@ pub async fn upload(
 ) -> Result<Json<Ro<OssObjRefVo>>, CtrlError> {
     // 从header中解析当前用户ID，如果没有或解析失败则抛出ApiError
     let current_user_id = get_current_user_id(&headers)?;
+    // 上传要自己划事务边界（文件 I/O 不能包在事务里），所以这里不传连接
     Ok(Json(
-        OssFileSvc::upload::<DatabaseTransaction>(&bucket, multipart, current_user_id, None)
-            .await?,
+        OssFileSvc::upload(&bucket, multipart, current_user_id).await?,
     ))
 }
 

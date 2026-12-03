@@ -6,15 +6,21 @@ use robotech::cst::user_id_cst::USER_ID_HEADER_NAME;
 use robotech::micro_svc::FeignApiClient;
 use std::fmt::Display;
 
+/// # 文件接口客户端（手写，不走 `#[feign]`）
+///
+/// `#[feign]` 按实体名生成一组「`XxxDto` 进、`Vo` 出」的 CRUD 方法，文件接口两条都不符合：
+///
+/// * **上传**是 `multipart/form-data`，且有字段顺序要求（`file` 必须放在最后）；
+/// * **下载 / 预览**返回原始字节流，没有 `Ro<Vo>` 外壳。
+///
+/// 所以这里手写，只复用 [`FeignApiClient`] 的连接、超时与错误映射；
+/// 身份头在 [`Self::build_headers`] 里统一拼，不必每个方法重复一遍。
 pub struct OssFileApiClient {
     client: FeignApiClient,
 }
 
 impl OssFileApiClient {
-    /// 与 `#[feign]` 生成的 `build_headers` 等价。
-    ///
-    /// 这个客户端是 multipart / Range 手写接口，用不了 `#[feign]`
-    /// （宏会按实体名生成不存在的 `OssFile*Dto` CRUD），但身份头不必重复四遍。
+    /// 与 `#[feign]` 生成的 `build_headers` 等价：身份头统一在这里拼，不必每个方法重复一遍。
     fn build_headers(current_user_id: u64) -> Result<HeaderMap, ApiClientError> {
         let mut headers = HeaderMap::new();
         headers.insert(

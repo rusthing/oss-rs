@@ -2,7 +2,7 @@ use crate::config::{OssConfig, get_oss_config};
 use crate::dao::OssObjRefDao;
 use crate::dto::oss_bucket_dto::OssBucketQueryDto;
 use crate::dto::oss_obj_dto::{OssObjAddDto, OssObjModifyDto};
-use crate::dto::oss_obj_ref_dto::{OssObjRefAddDto, OssObjRefModifyDto};
+use crate::dto::oss_obj_ref_dto::OssObjRefAddDto;
 use crate::svc::OssBucketSvc;
 use crate::svc::OssObjRefSvc;
 use crate::svc::OssObjSvc;
@@ -14,10 +14,11 @@ use axum::extract::multipart::Field;
 use axum::http::{HeaderMap, HeaderValue, header};
 use chrono::{Local, Utc};
 use robotech::api::{Ro, U64};
+use robotech::dao::{begin_transaction, commit_transaction};
 use robotech::env::{APP_ENV, EnvError};
 use robotech::macros::db_unwrap;
 use robotech::svc::SvcError;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbConn};
 use sha2::Digest;
 use std::io::SeekFrom;
 use std::path::{Component, Path, PathBuf};
@@ -29,50 +30,77 @@ use tracing::{debug, info, trace, warn};
 use wheel_rs::file_utils::get_file_ext;
 use wheel_rs::time_utils::now_ms;
 
+/// # 文件上传 / 下载（手写 svc，不走 `#[svc]`）
+///
+/// `#[svc]` 生成的是**单表 CRUD**（`add` / `modify` / `del_by_id` / `page_by_query_dto` …），
+/// 而这里的两件事都不在它的模型里：
+///
+/// * **上传**要读 multipart、写磁盘、校验 hash / size，还要自己划事务边界 ——
+///   文件 I/O 不能包在事务里（见 [`OssFileSvc::store_uploaded_file`]）。
+/// * **下载**要处理 Range、返回字节流，而不是返回一个 DTO。
+///
+/// 所以它是**编排层**：桶、对象、引用三张表的读写都委托给生成的
+/// `OssBucketSvc` / `OssObjSvc` / `OssObjRefSvc`，这里只负责把「文件」与「库」对齐。
+/// 不要为了「统一」把它改成 `#[svc]`：那会生成一套用不上的 CRUD，而且
+/// `#[db_unwrap(transaction_required)]` 恰好会把落盘塞进事务 —— 就是要修的那个问题。
 pub struct OssFileSvc;
 
 impl OssFileSvc {
     /// # 上传文件到指定的存储桶中
     ///
-    /// 该函数负责将临时文件上传到系统中，并根据文件的哈希值和大小判断是否已存在相同文件。
-    /// 如果文件已存在，则直接创建引用关系；否则将文件移动到指定位置并创建新的对象记录。
+    /// 收 multipart 表单，按 `(size, hash)` 去重后落盘并建引用。两种形态：
+    ///
+    /// * **带 `file`**：落盘 + 入库，流程见 [`Self::store_uploaded_file`]。
+    ///   这条路径**一律以服务端实际收到的字节为准**：不再像以前那样「看到客户端声明的
+    ///   hash 命中就提前返回、根本不读 body」。想省带宽请走秒传（不带 `file`），
+    ///   想省磁盘本来也省不了 —— 客户端反正已经把内容发过来了。
+    /// * **不带 `file`（秒传）**：只报指纹，命中已有对象就直接建引用，一个字节都不收。
+    ///
+    /// 文件 I/O 不落在任何数据库事务里 —— 这是本方法最要紧的性质，见
+    /// [`Self::store_uploaded_file`] 的事务边界一节。
     ///
     /// ## 参数
     /// * `bucket` - 存储桶名称
-    /// * `file_name` - 原始文件名
-    /// * `file_size` - 文件大小（字节）
-    /// * `hash` - 文件哈希值
-    /// * `temp_file` - 包含文件内容的临时文件
+    /// * `multipart` - 上传表单：`fileName`（用户可见名）、`hash`、`size` 三个文本字段，
+    ///   以及**必须放在最后**的 `file` 内容字段
+    /// * `current_user_id` - 操作人
     ///
     /// ## 返回值
-    /// * `Ok(Ro<OssObjRefVo>)` - 上传成功，返回包含文件引用信息的结果对象
-    /// * `Err(SvcError)` - 上传失败，返回错误信息
+    /// * `Ok(Ro<OssObjRefVo>)` - 上传成功（含秒传），返回新建的引用
+    /// * `Err(SvcError)` - 上传失败
     ///
     /// ## 错误处理
-    /// * 如果存储桶不存在，返回警告信息
-    /// * 如果文件操作或数据库操作失败，返回相应错误
-    #[db_unwrap(transaction_required)]
-    pub async fn upload<C>(
+    /// * 存储桶不存在 / 已禁用：`Ro::warn`（不是错误，与框架「查不到就 warn」一致）
+    /// * 桶名不是单层普通路径片段：`Validation`
+    /// * 没有 `file` 且 `hash`/`size` 没命中已有对象：`Runtime`，提示客户端带 file 重传
+    /// * 大小 / hash 与客户端声明不符：`Runtime`，同时删掉已写入的文件
+    ///
+    /// ## 为什么没有 `db` 参数
+    ///
+    /// 这是全仓**唯一**既要写文件又要写库的入口，而文件系统与数据库没有共同事务，
+    /// 边界只能由它自己划（见 [`Self::store_uploaded_file`]）。留着 `db: Option<&C>`
+    /// 会让调用方以为「可以把上传塞进我的事务里」—— 那恰好是要修的问题：
+    /// 300MiB 的 `write_all` 全在事务内，连接与行锁一直占到上传结束。
+    #[allow(clippy::result_large_err)]
+    pub async fn upload(
         bucket: &str,
         mut multipart: Multipart,
         current_user_id: U64,
-        db: Option<&C>,
-    ) -> Result<Ro<OssObjRefVo>, SvcError>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> Result<Ro<OssObjRefVo>, SvcError> {
         let oss_config = get_oss_config()?;
 
         // 桶名会被拼进磁盘路径，必须先确认它是一个普通路径片段：
         // `..`、绝对路径、分隔符都会让文件写到存储根目录之外。
         Self::validate_bucket_segment(bucket)?;
 
-        // 获取存储桶
+        // 获取存储桶。桶信息是只读的，用池连接查一次就够，不进任何事务 ——
+        // 后面的文件落盘要花几十秒，没必要让一个连接陪着。
+        let db_conn = robotech::db::get_db_conn()?;
         let one_bucket = match OssBucketSvc::get_by_query_dto(
             OssBucketQueryDto::builder()
                 .name(bucket.to_string())
                 .build(),
-            Some(db),
+            Some(db_conn.as_ref()),
         )
         .await?
         .extra
@@ -117,137 +145,20 @@ impl OssFileSvc {
                         .ok_or_else(|| validator::ValidationError::new("上传文件没有文件名"))?
                         .to_string();
 
-                    // 根据hash和size判断，如果对象已存在，则直接返回对象信息
-                    let obj_vo = if let (Some(hash_provided), Some(file_size_provided)) =
-                        (&hash_provided, &file_size_provided)
-                    {
-                        let file_size_provided: U64 = (*file_size_provided).into();
-                        OssObjSvc::get_by_hash_and_size(
-                            hash_provided,
-                            &file_size_provided,
-                            Some(db),
-                        )
-                        .await?
-                        .extra
-                    } else {
-                        None
-                    };
-
-                    let now = Utc::now();
-                    let ext = get_file_ext(&file_name);
-
-                    // 判断对象是否存在
-                    let (obj_exists, obj_id, new_file_path) = if let Some(obj_vo) = obj_vo {
-                        info!("对象已存在，直接返回对象信息");
-                        // 如果已经上传过该文件，则直接返回之前的对象ID和存放路径
-                        (true, obj_vo.id, obj_vo.path)
-                    } else {
-                        // 如果未上传过该文件，则新增对象，并返回新对象ID和新文件的存放路径
-                        let obj_id = idworker::next_id()?;
-                        // 根据当前时间，创建yyyy/MM/dd/HH的目录，并将文件存入此目录中
-                        let local_datetime = now.with_timezone(&Local);
-                        let date_path = local_datetime
-                            .format(&oss_config.file_dir_format)
-                            .to_string();
-
-                        let storage_dir = APP_ENV
-                            .get()
-                            .ok_or(EnvError::GetAppEnv())?
-                            .app_dir
-                            .join(&oss_config.file_root_dir)
-                            .join(bucket)
-                            .join(&date_path);
-                        fs::create_dir_all(&storage_dir).await?;
-                        let new_file_path = storage_dir
-                            .join(obj_id.to_string())
-                            .as_path()
-                            .to_str()
-                            .ok_or_else(|| std::io::Error::other("Invalid file path"))?
-                            .to_string();
-
-                        // 新增对象
-                        let completed = false;
-                        let oss_obj_add_dto = OssObjAddDto::builder()
-                            .id(obj_id.into())
-                            .path(new_file_path.to_string())
-                            .completed(completed)
-                            ._current_user_id(current_user_id)
-                            ._current_ms(now_ms.into())
-                            .build();
-
-                        debug!("新增对象: {:?}", oss_obj_add_dto);
-                        let add_ro = OssObjSvc::add(oss_obj_add_dto, Some(db)).await?;
-                        if let Some(obj_vo) = add_ro.extra {
-                            (false, obj_vo.id, new_file_path)
-                        } else {
-                            return Err(SvcError::Runtime(anyhow!("新增对象失败")));
-                        }
-                    };
-
-                    // 新增对象引用
-                    let (obj_ref_ro, obj_ref_id) = Self::create_ref(
+                    // `file` 按约定放在最后，收到它就不会再有别的字段，整个请求到此结束。
+                    return Self::store_uploaded_file(
                         one_bucket.id,
+                        bucket,
                         &file_name,
-                        ext,
-                        obj_id,
+                        &hash_provided,
+                        &file_size_provided,
+                        field,
                         current_user_id,
                         now_ms,
-                        Some(db),
+                        oss_config.as_ref(),
+                        db_conn.as_ref(),
                     )
-                    .await?;
-
-                    if !obj_exists {
-                        let (file_size_computed, hash_computed) = Self::receive_and_write(
-                            &hash_provided,
-                            &file_size_provided,
-                            field,
-                            &new_file_path,
-                            oss_config.as_ref(),
-                        )
-                        .await?;
-
-                        // 写完文件时最后再检查一次文件大小和hash是否已经存在
-                        let oss_obj_vo = OssObjSvc::get_by_hash_and_size(
-                            &hash_computed,
-                            &file_size_computed.into(),
-                            Some(db),
-                        )
-                        .await?
-                        .extra;
-
-                        if let Some(oss_obj_vo) = oss_obj_vo {
-                            warn!(
-                                "在上传完成后发现文件已存在，删除上传文件，引用的对象指向已存在的对象"
-                            );
-                            fs::remove_file(new_file_path).await?;
-                            OssObjRefSvc::modify(
-                                OssObjRefModifyDto::builder()
-                                    .id(obj_ref_id)
-                                    .obj_id(oss_obj_vo.id)
-                                    ._current_user_id(current_user_id)
-                                    ._current_ms(now_ms.into())
-                                    .build(),
-                                Some(db),
-                            )
-                            .await?;
-                        } else {
-                            // 文件已上传完成，修改对象信息的hash、文件大小、是否完成
-                            let completed = true;
-                            OssObjSvc::modify(
-                                OssObjModifyDto::builder()
-                                    .id(obj_id)
-                                    .hash(Some(hash_computed))
-                                    .size(Some(file_size_computed.into()))
-                                    .completed(completed)
-                                    ._current_user_id(current_user_id)
-                                    ._current_ms(now_ms.into())
-                                    .build(),
-                                Some(db),
-                            )
-                            .await?;
-                        }
-                    }
-                    return Ok(obj_ref_ro.msg("上传成功".to_string()));
+                    .await;
                 }
                 _ => {}
             }
@@ -261,20 +172,21 @@ impl OssFileSvc {
         if let (Some(file_name), Some(hash), Some(file_size)) =
             (&file_name_provided, &hash_provided, &file_size_provided)
         {
-            let obj_vo = OssObjSvc::get_by_hash_and_size(hash, &(*file_size).into(), Some(db))
-                .await?
-                .extra;
+            let obj_vo =
+                OssObjSvc::get_by_hash_and_size(hash, &(*file_size).into(), Some(db_conn.as_ref()))
+                    .await?
+                    .extra;
             if let Some(obj_vo) = obj_vo {
                 info!("对象已存在（仅上报指纹，未传文件内容），直接建引用");
                 let ext = get_file_ext(file_name);
-                let (obj_ref_ro, _) = Self::create_ref(
+                let obj_ref_ro = Self::create_ref(
                     one_bucket.id,
                     file_name,
                     ext,
                     obj_vo.id,
                     current_user_id,
                     now_ms,
-                    Some(db),
+                    Some(db_conn.as_ref()),
                 )
                 .await?;
                 return Ok(obj_ref_ro.msg("上传成功（秒传）".to_string()));
@@ -286,6 +198,181 @@ impl OssFileSvc {
             )));
         }
         Err(validator::ValidationError::new("上传文件为空"))?
+    }
+
+    /// # 落盘并入库（一次真实上传的完整流程）
+    ///
+    /// ## 事务边界
+    ///
+    /// 文件系统与数据库没有共同事务，所以这里**不让文件 I/O 落在任何事务里**：
+    ///
+    /// 1. 短事务一：插入 `completed = false` 的占位行。此刻 `hash` / `size` 还是 NULL，
+    ///    既不会被去重查询命中（那是按 hash+size 查的），也不会撞 `(size, hash)`
+    ///    唯一约束（Postgres 的唯一索引不约束 NULL）。
+    /// 2. 无事务：把 multipart 字节流写进最终路径，边写边算 hash 与 size。
+    ///    几百 MiB 的上传在这一段里不占连接、不持锁。
+    /// 3. 短事务二：命中已有对象就把引用指过去、删掉占位行；否则补上 hash/size、
+    ///    置 `completed = true`，再建引用。
+    ///
+    /// ## 为什么先写行、后写文件
+    ///
+    /// 中间任何一步失败，留下的都是「`completed = false` 且没有引用」的行 ——
+    /// 正是孤儿清理任务（`wkr/orphan_wkr.rs`）认得的状态，宽限期过后连行带文件
+    /// 一起回收。反过来「先写文件、后建行」一旦崩溃，留下的是**没有任何行指向的
+    /// 文件**：那种垃圾没有任何任务能发现，只能靠人工翻目录。
+    ///
+    /// ## 参数
+    /// * `bucket_id` - 桶 id
+    /// * `bucket_name` - 桶名（参与磁盘路径拼接，调用方已校验过是单层路径片段）
+    /// * `file_name` - 用户可见的文件名
+    /// * `hash_provided` / `file_size_provided` - 客户端声明的指纹，用于校验内容
+    /// * `field` - `file` 字段本身（字节流）
+    /// * `current_user_id` - 操作人
+    /// * `now_ms` - 本次请求的服务端时间戳
+    /// * `oss_config` - 存储配置
+    /// * `db` - 数据库连接池；短事务由本方法自己开
+    #[allow(clippy::result_large_err)]
+    #[allow(clippy::too_many_arguments)]
+    async fn store_uploaded_file(
+        bucket_id: U64,
+        bucket_name: &str,
+        file_name: &str,
+        hash_provided: &Option<String>,
+        file_size_provided: &Option<u64>,
+        field: Field<'_>,
+        current_user_id: U64,
+        now_ms: u64,
+        oss_config: &OssConfig,
+        db: &DbConn,
+    ) -> Result<Ro<OssObjRefVo>, SvcError> {
+        // 对象 id 与最终路径都不依赖文件内容，落盘前就能定下来；
+        // 建目录也放在事务之外 —— 磁盘满或权限错不该占着一个数据库连接。
+        let obj_id = idworker::next_id()?;
+        let date_path = Utc::now()
+            .with_timezone(&Local)
+            .format(&oss_config.file_dir_format)
+            .to_string();
+        let storage_dir = APP_ENV
+            .get()
+            .ok_or(EnvError::GetAppEnv())?
+            .app_dir
+            .join(&oss_config.file_root_dir)
+            .join(bucket_name)
+            .join(&date_path);
+        fs::create_dir_all(&storage_dir).await?;
+        let file_path = storage_dir
+            .join(obj_id.to_string())
+            .to_str()
+            .ok_or_else(|| std::io::Error::other("Invalid file path"))?
+            .to_string();
+
+        // 短事务一：占位
+        let tx = begin_transaction(db).await?;
+        let add_ro = OssObjSvc::add(
+            OssObjAddDto::builder()
+                .id(obj_id.into())
+                .path(file_path.clone())
+                .completed(false)
+                ._current_user_id(current_user_id)
+                ._current_ms(now_ms.into())
+                .build(),
+            Some(&tx),
+        )
+        .await?;
+        if add_ro.extra.is_none() {
+            return Err(SvcError::Runtime(anyhow!("新增对象失败")));
+        }
+        commit_transaction(tx).await?;
+
+        // 落盘：这一段没有任何事务
+        let (file_size_computed, hash_computed) = match Self::receive_and_write(
+            hash_provided,
+            file_size_provided,
+            field,
+            &file_path,
+            oss_config,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                // 占位行留着也能被孤儿清理回收，但一次失败的请求没必要
+                // 占一个 id 和一行垃圾：能立刻删就立刻删。
+                Self::discard_placeholder(db, obj_id).await;
+                return Err(error);
+            }
+        };
+
+        // 内容落定后才知道 hash：查一下是不是别人先传了同样的内容。
+        let existing =
+            OssObjSvc::get_by_hash_and_size(&hash_computed, &file_size_computed.into(), Some(db))
+                .await?
+                .extra;
+
+        // 命中已有对象时先删掉自己这份，再开事务。删除失败就直接返回错误：
+        // 此时占位行还在、文件可能还在，孤儿清理能兜住；反过来把删除放进事务里，
+        // 一旦提交失败就会留下「行回滚了、文件已经没了」的空指向。
+        if existing.is_some() {
+            warn!("上传完成后发现相同内容已存在，删除本次写入的文件，引用指向已有对象");
+            fs::remove_file(&file_path).await?;
+        }
+
+        // 短事务二：定稿
+        let tx = begin_transaction(db).await?;
+        let obj_ref_ro = match existing {
+            Some(existing) => {
+                let obj_ref_ro = Self::create_ref(
+                    bucket_id,
+                    file_name,
+                    get_file_ext(file_name),
+                    existing.id,
+                    current_user_id,
+                    now_ms,
+                    Some(&tx),
+                )
+                .await?;
+                // 占位行没有任何引用，删掉，不必等孤儿清理
+                OssObjSvc::del_by_id(obj_id.into(), Some(&tx)).await?;
+                obj_ref_ro
+            }
+            None => {
+                OssObjSvc::modify(
+                    OssObjModifyDto::builder()
+                        .id(obj_id.into())
+                        .hash(Some(hash_computed))
+                        .size(Some(file_size_computed.into()))
+                        .completed(true)
+                        ._current_user_id(current_user_id)
+                        ._current_ms(now_ms.into())
+                        .build(),
+                    Some(&tx),
+                )
+                .await?;
+                Self::create_ref(
+                    bucket_id,
+                    file_name,
+                    get_file_ext(file_name),
+                    obj_id.into(),
+                    current_user_id,
+                    now_ms,
+                    Some(&tx),
+                )
+                .await?
+            }
+        };
+        commit_transaction(tx).await?;
+
+        Ok(obj_ref_ro.msg("上传成功".to_string()))
+    }
+
+    /// # 尽力删掉失败上传留下的占位行
+    ///
+    /// 删不掉也不影响返回给调用方的错误：这行 `completed = false` 且没有任何引用，
+    /// 孤儿清理任务在宽限期后会把它（和可能残留的文件）一起回收。
+    async fn discard_placeholder(db: &DbConn, obj_id: u64) {
+        if let Err(error) = OssObjSvc::del_by_id(obj_id.into(), Some(db)).await {
+            warn!("删除上传失败的占位对象 {obj_id} 未成功，留待孤儿清理：{error}");
+        }
     }
 
     /// # 新建一条对象引用
@@ -304,7 +391,7 @@ impl OssFileSvc {
     /// * `db` - 数据库连接
     ///
     /// ## 返回值
-    /// 引用记录 + 引用 id（上传完成后若发现内容重复，要用它改指向）
+    /// 新建的引用记录
     #[allow(clippy::result_large_err)]
     async fn create_ref<C>(
         bucket_id: U64,
@@ -314,7 +401,7 @@ impl OssFileSvc {
         current_user_id: U64,
         now_ms: u64,
         db: Option<&C>,
-    ) -> Result<(Ro<OssObjRefVo>, U64), SvcError>
+    ) -> Result<Ro<OssObjRefVo>, SvcError>
     where
         C: ConnectionTrait,
     {
@@ -342,7 +429,7 @@ impl OssFileSvc {
             .build();
         debug!("新增对象引用: {:?}", oss_obj_ref_add_dto);
         let obj_ref_ro = OssObjRefSvc::add(oss_obj_ref_add_dto, db).await?;
-        Ok((obj_ref_ro, obj_ref_id.into()))
+        Ok(obj_ref_ro)
     }
 
     /// # 下载文件
