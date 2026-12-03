@@ -1,9 +1,9 @@
 use anyhow::anyhow;
 use reqwest::header::{HeaderMap, HeaderValue};
+use robotech::api::Ro;
 use robotech::api_client::ApiClientError;
 use robotech::cst::user_id_cst::USER_ID_HEADER_NAME;
 use robotech::micro_svc::FeignApiClient;
-use robotech::api::Ro;
 use std::fmt::Display;
 
 pub struct OssFileApiClient {
@@ -11,6 +11,19 @@ pub struct OssFileApiClient {
 }
 
 impl OssFileApiClient {
+    /// 与 `#[feign]` 生成的 `build_headers` 等价。
+    ///
+    /// 这个客户端是 multipart / Range 手写接口，用不了 `#[feign]`
+    /// （宏会按实体名生成不存在的 `OssFile*Dto` CRUD），但身份头不必重复四遍。
+    fn build_headers(current_user_id: u64) -> Result<HeaderMap, ApiClientError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            USER_ID_HEADER_NAME,
+            HeaderValue::from_str(current_user_id.to_string().as_str())
+                .map_err(|e| anyhow!("current_user_id: {}", e))?,
+        );
+        Ok(headers)
+    }
     pub fn new(client: FeignApiClient) -> Self {
         Self { client }
     }
@@ -23,17 +36,14 @@ impl OssFileApiClient {
         current_user_id: u64,
     ) -> Result<Ro<serde_json::Value>, ApiClientError> {
         let url = format!("/oss/file/upload/{}", bucket);
+        // 服务端按 multipart 字段顺序读取，file 必须最后：fileName 先到位，
+        // 才能作为这条引用的用户可见名（否则只能退回 part 自带文件名）。
         let form = reqwest::multipart::Form::new()
+            .text("fileName", file_name.to_string())
             .file("file", file_path)
             .await
-            .map_err(|e| ApiClientError::ReadFile(url.clone(), e))?
-            .text("fileName", file_name.to_string());
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_ID_HEADER_NAME,
-            HeaderValue::from_str(&current_user_id.to_string().as_str())
-                .map_err(|e| anyhow!("current_user_id: {}", e))?,
-        );
+            .map_err(|e| ApiClientError::ReadFile(url.clone(), e))?;
+        let headers = Self::build_headers(current_user_id)?;
 
         self.client.multipart(&url, form, Some(&headers)).await
     }
@@ -46,14 +56,46 @@ impl OssFileApiClient {
         current_user_id: u64,
     ) -> Result<Ro<serde_json::Value>, ApiClientError> {
         let url = format!("/oss/file/upload/{}", bucket);
+        // 与 `upload_file` 保持同一份契约：fileName 必须在 file 之前（服务端按字段顺序读）
         let part = reqwest::multipart::Part::bytes(data).file_name(file_name.to_string());
-        let form = reqwest::multipart::Form::new().part("file", part);
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_ID_HEADER_NAME,
-            HeaderValue::from_str(&current_user_id.to_string().as_str())
-                .map_err(|e| anyhow!("current_user_id: {}", e))?,
-        );
+        let form = reqwest::multipart::Form::new()
+            .text("fileName", file_name.to_string())
+            .part("file", part);
+        let headers = Self::build_headers(current_user_id)?;
+        self.client.multipart(&url, form, Some(&headers)).await
+    }
+
+    /// # 秒传：只报指纹，不传内容
+    ///
+    /// 服务端按 `hash + size` 查已存在的对象，命中就直接建一条新引用返回；
+    /// **整个请求没有 file part**，所以不占上传带宽。
+    ///
+    /// ## 参数
+    /// * `bucket` - 桶名
+    /// * `file_name` - 用户可见的文件名（决定扩展名与是否可预览）
+    /// * `hash` - 文件内容的 SHA-256（小写 hex），必须与当初真实上传时一致
+    /// * `size` - 文件字节数
+    /// * `current_user_id` - 操作人
+    ///
+    /// ## 返回值
+    /// * `Ok(Ro)` - 命中：`Ro.msg` 是「上传成功（秒传）」
+    /// * `Err` / 非成功 `Ro` - 未命中（指纹对不上），调用方要退回
+    ///   [`Self::upload_file`] / [`Self::upload_file_content`] 真正传一次内容
+    pub async fn upload_instant(
+        &self,
+        bucket: &str,
+        file_name: &str,
+        hash: &str,
+        size: u64,
+        current_user_id: u64,
+    ) -> Result<Ro<serde_json::Value>, ApiClientError> {
+        let url = format!("/oss/file/upload/{}", bucket);
+        // 没有 file part：三个字段的顺序不重要，但保持与真实上传一致更不容易踩坑
+        let form = reqwest::multipart::Form::new()
+            .text("fileName", file_name.to_string())
+            .text("hash", hash.to_string())
+            .text("size", size.to_string());
+        let headers = Self::build_headers(current_user_id)?;
         self.client.multipart(&url, form, Some(&headers)).await
     }
 
@@ -63,12 +105,7 @@ impl OssFileApiClient {
         current_user_id: u64,
     ) -> Result<Vec<u8>, ApiClientError> {
         let url = format!("/oss/file/download/{}", obj_id);
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_ID_HEADER_NAME,
-            HeaderValue::from_str(&current_user_id.to_string().as_str())
-                .map_err(|e| anyhow!("current_user_id: {}", e))?,
-        );
+        let headers = Self::build_headers(current_user_id)?;
         self.client
             .get_bytes::<()>(&url, None, Some(&headers))
             .await
@@ -80,12 +117,7 @@ impl OssFileApiClient {
         current_user_id: u64,
     ) -> Result<Vec<u8>, ApiClientError> {
         let url = format!("/oss/file/preview/{}", obj_id);
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_ID_HEADER_NAME,
-            HeaderValue::from_str(&current_user_id.to_string().as_str())
-                .map_err(|e| anyhow!("current_user_id: {}", e))?,
-        );
+        let headers = Self::build_headers(current_user_id)?;
         self.client
             .get_bytes::<()>(&url, None, Some(&headers))
             .await

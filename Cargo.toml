@@ -34,10 +34,14 @@ validator = "0.21.0"
 strum = "0.28.0"
 utoipa = "6.0.0"
 utoipa-swagger-ui = "10.0.2"
-utoipauto = "0.3.1"
-notify-debouncer-mini = "0.7.0"
 sha2 = "0.11.0"
 hex = "0.4.3"
+humantime = "2.4.0"
+
+# 孤儿对象清理注册成 jobx 计划任务：执行器（jobx-wkr）+ 注册用的 API 客户端。与 syn / dtw 同一套。
+jobx-api = "1.0.0"
+jobx-api-client = "1.0.0"
+jobx-wkr = "1.0.0"
 
 idworker = "1.4.0"
 wheel-rs = "1.14.0"
@@ -52,3 +56,6 @@ wheel-rs = { path = "../wheel-rs" }
 robotech = { path = "../robotech-rs/robotech" }
 robotech-macros = { path = "../robotech-rs/robotech-macros" }
 oss-api = { path = "./oss-api" }
+jobx-api = { path = "../jobx/jobx-api" }
+jobx-api-client = { path = "../jobx/jobx-api-client" }
+jobx-wkr = { path = "../jobx/jobx-wkr" }

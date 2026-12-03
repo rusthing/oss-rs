@@ -1,5 +1,6 @@
 use crate::svc::OssObjSvc;
 use robotech::macros::svc;
+use tracing::warn;
 
 #[svc]
 pub struct OssObjRefSvc;
@@ -26,10 +27,11 @@ impl OssObjRefSvc {
     {
         let ro = Self::del_by_id(id, Some(db)).await?;
         if let Some(extra) = ro.extra.clone() {
-            // 删除对象, 如果对象没有其他引用则会顺利删除，否则会失败
-            OssObjSvc::del_with_file(extra.obj_id.clone(), Some(db))
-                .await
-                .ok();
+            // 对象仍被其它引用使用时删除会失败，这是正常分支；
+            // 但文件删除失败、DB 错误也会走到这里，不能静默吞掉。
+            if let Err(error) = OssObjSvc::del_with_file(extra.obj_id, Some(db)).await {
+                warn!("删除对象失败（可能仍被其它引用使用）: {error}");
+            }
         }
         Ok(ro)
     }

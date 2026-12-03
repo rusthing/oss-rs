@@ -1,4 +1,20 @@
-profile = "dev"
+# oss-svr 配置文件
+#
+# 运行环境由 `profile` 决定，**只能靠环境变量指定，不写进任何配置文件**——
+# 它决定了「要不要校验身份」，属于换一台机器就要改的值（dev 机器 vs 生产机器）：
+#   APP_PROFILE=dev  ./oss-svr   # 本地开发：免登录，操作人固定 user_id=0
+#   APP_PROFILE=prod ./oss-svr   # 生产：要求网关注入 X-User-Id
+#
+# 缺省（不设 APP_PROFILE）一律按 **prod** 处理，因此「忘了配」的结果是多校验一层身份，
+# 而不是悄悄免登录。反过来把 `profile = "dev"` 写在这个文件里，就等于让所有镜像
+# 默认免登录——生产漏配一次就是一个没有门槛的存储服务。
+#
+# oss 不做令牌验签、不做权限点，鉴权统一交给 gatex 网关；服务端只做身份透传——
+# 非 dev 环境缺少 X-User-Id 的请求一律 401（下载 / 预览两个内容 URL 除外，
+# 见 oss-svr/src/web/auth.rs 的模块文档）。profile 只接受 dev / test / prod，
+# 拼错会让进程启动失败（避免「以为在 dev、其实要求登录」这类错位）。
+#
+# profile = "dev"
 
 [log]
 level = "debug"
@@ -33,6 +49,37 @@ file-dir-format = "%Y/%m/%d"
 upload-file-limit-size = "100MiB"
 upload-buffer-size = "2MiB"
 download-buffer-size = "2MiB"
+
+# 孤儿对象清理计划。**默认就注册**，不写这一段也按默认值跑；只有想改参数或显式关掉时才写。
+#
+# 去重（秒传）会留下没有引用的 oss_obj 行：并发上传同一份内容时，后完成的那个发现对象
+# 已存在，删掉自己的文件、把引用改指向对方，它自己那行就再也没人引用。
+# 这些行不清就一直涨，所以交给 jobx 调度（多副本下一轮只跑一次，不用 Redis 锁）。
+#
+# 依赖两样东西，缺任意一样都只 warn 跳过、不影响上传下载：
+#   [redis]      执行器从 Redis Stream 收任务
+#   [api.jobx]   注册计划用
+#
+# min-age-duration 是**安全阀**，别改成 0：它保证只清「创建超过这个时长」的孤儿行，
+# 避免在「对象已建、引用还没建」的窗口里删掉正在上传的文件（删错文件不可逆）。
+#[oss-clean-job]
+#enabled = true
+#name = "OSS 孤儿对象清理"
+#executor-code = "oss.orphan-clean"     # 一个执行器编码只能绑一个处理器，别和别的计划共用
+#interval-duration = "1h"               # 不能小于 1m
+#group-name = "OSS"
+#task-expire-duration = "1h"            # 执行记录保留时长
+#batch-size = 500                       # 单轮最多删多少行，积压时分多轮清
+#min-age-duration = "10m"
+
+# Redis：只给 jobx 执行器订阅 Stream 用，业务链路不依赖它。
+#[redis]
+#url = "redis://:xxxxxxxx@redis:6379"
+
+# API 客户端表，键名即客户端编码。孤儿对象清理按 `jobx` 这个键找客户端。
+#[api.jobx]
+#type = "MicroSvc"
+#svc-name = "jobx-svr"
 
 [db]
 url = "postgres://ossrs:ossrs@pgsql:5432/ossrs"
@@ -72,5 +119,7 @@ ip-black-list = [
 
 [web.https]
 enabled = false
-cert = "certs/cert.pem"
-key = "certs/key.pem"
+# 证书目录是 `oss-svr/cert/`（与 gatex 的 `cert/cert.pem` 一致），
+# 原来写的 `certs/` 在仓库里不存在，一开 https 就会读不到证书。
+cert = "cert/cert.pem"
+key = "cert/key.pem"

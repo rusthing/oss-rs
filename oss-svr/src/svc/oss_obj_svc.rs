@@ -1,7 +1,8 @@
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use robotech::macros::svc;
 use std::{fs, io};
 use tracing::warn;
+use wheel_rs::time_utils::now_ms;
 
 #[svc]
 pub struct OssObjSvc;
@@ -28,7 +29,7 @@ impl OssObjSvc {
     where
         C: ConnectionTrait,
     {
-        let ro = Self::del_by_id(id.into(), Some(db)).await?;
+        let ro = Self::del_by_id(id, Some(db)).await?;
         if let Some(extra) = ro.extra.clone() {
             let path = extra.path;
             // 删除文件
@@ -71,6 +72,62 @@ impl OssObjSvc {
         Ok(Ro::success("删除孤立数据成功".to_string()))
     }
 
+    /// # 分批清理孤立对象（周期任务入口）
+    ///
+    /// 与 [`Self::delete_orphaned`] 的区别是**只清足够旧的一页**：
+    ///
+    /// * `create_ms >= now - min_age_ms` 的行一律不动。正常上传是「对象行 + 引用行同一个
+    ///   事务」，未提交的行本来就不可见；但那是**当前实现**的时序，不是接口契约。
+    ///   宽限期把「对象已建、引用还没建」的窗口排除在外 —— 删错文件不可逆，
+    ///   宁可让垃圾多留十分钟。
+    /// * 单轮最多 `batch` 行，按 `create_ms` 升序取最老的。首次启用可能积压大量历史行，
+    ///   一次删完会长时间持锁、把 WAL 打爆。
+    ///
+    /// **不开事务**：每行是一次独立的「删行 + 删文件」，让每条的提交彼此独立。
+    /// 一整批包在一个事务里，等于让 500 次文件删除都压在同一个连接与锁上，
+    /// 中途失败还会把已经删掉的文件对应的行全部回滚回来（文件没了、行还在）。
+    ///
+    /// ## 参数
+    /// * `min_age_ms` - 宽限期（毫秒），只清创建时间早于「现在 - 该值」的行
+    /// * `batch` - 单轮最多删多少行
+    /// * `db` - 数据库连接，如果未提供则使用全局数据库连接
+    ///
+    /// ## 返回值
+    /// `Ro.extra` 是实际删掉的行数；正文字符串写清「删了几条、还剩没剩」
+    #[db_unwrap]
+    #[log_call]
+    pub async fn cleanup_orphaned<C>(
+        min_age_ms: i64,
+        batch: u32,
+        #[skip_log] db: Option<&C>,
+    ) -> Result<Ro<U64>, SvcError>
+    where
+        C: ConnectionTrait,
+    {
+        // now_ms 返回 u64、库里 create_ms 是 i64：毫秒时间戳远小于 i64::MAX，转换不会溢出
+        let create_ms_before = now_ms() as i64 - min_age_ms;
+        let page = OssObjDao::find_orphaned_before(create_ms_before, batch as u64, db).await?;
+        let taken = page.len();
+        let mut deleted: u64 = 0;
+        // 单条失败不终止整轮：一条记录的文件权限/路径异常不该让后面 499 条陪葬。
+        // 失败的留在库里，下一轮还在候选集里，不会丢。
+        for item in page {
+            // 显式指定事务类型：`db` 传 None 时由 `transaction_required` 自己开事务，
+            // 泛型 `C` 没有别的推断来源。
+            match Self::del_with_file::<sea_orm::DatabaseTransaction>(item.id.into(), None).await {
+                Ok(_) => deleted += 1,
+                Err(error) => warn!("清理孤立对象 {} 失败，留待下一轮：{error}", item.id),
+            }
+        }
+
+        let msg = if (taken as u64) < batch as u64 {
+            format!("清理孤立对象 {deleted} 条（已清空）")
+        } else {
+            format!("清理孤立对象 {deleted} 条（达到单轮上限 {batch}，剩余留待下一轮）")
+        };
+        Ok(Ro::success(msg).extra(Some(U64::from(deleted))))
+    }
+
     /// # 根据哈希值和大小获取记录信息
     ///
     /// 通过提供的哈希值和文件大小从数据库中查询相应的记录，如果找到则返回封装了Vo的Ro对象，否则返回对象的extra为None
@@ -95,7 +152,7 @@ impl OssObjSvc {
     {
         let query_dto = OssObjQueryDto::builder()
             .hash(Some(hash.to_string()))
-            .size(Some(size.clone()))
+            .size(Some(*size))
             .build();
         Self::get_by_query_dto(query_dto, Some(db)).await
     }
