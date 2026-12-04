@@ -20,7 +20,7 @@ create table oss_bucket
    updater_id           bigint not null  comment '更新者ID',
    update_ms            bigint not null  comment '更新时间戳',
    primary key (id),
-   unique key AK_NAME (name)
+   unique key ak_name_oss_bucket (name)
 );
 
 alter table oss_bucket comment '桶';
@@ -42,11 +42,13 @@ create table oss_obj
    updater_id           bigint not null  comment '更新者ID',
    update_ms            bigint not null  comment '更新时间戳',
    primary key (id),
-   unique key AK_PATH (path),
-   unique key AK_SIZE_AND_HASH (size, hash)
+   unique key ak_path_oss_obj (path),
+   unique key ak_size_and_hash_oss_obj (size, hash)
 );
 
 alter table oss_obj comment '对象';
+
+create index idx_oss_obj_create_ms on oss_obj (create_ms);
 
 /*==============================================================*/
 /* Table: oss_obj_ref                                           */
@@ -70,7 +72,7 @@ create table oss_obj_ref
    updater_id           bigint not null  comment '更新者ID',
    update_ms            bigint not null  comment '更新时间戳',
    primary key (id),
-   unique key AK_DOWNLOAD_URL (download_url)
+   unique key ak_download_url_oss_obj_ref (download_url)
 );
 
 alter table oss_obj_ref comment '对象引用';

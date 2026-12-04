@@ -26,4 +26,4 @@ o2o = { workspace = true, optional = true }
 validator = { workspace = true, optional = true, features = ["derive"] }
 
 [features]
-server = ["sea-orm", "o2o", "validator", "robotech/macros", "robotech/orm"]
+server = ["sea-orm", "o2o", "validator", "robotech/macros", "robotech/orm", "robotech/db"]

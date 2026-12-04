@@ -266,103 +266,115 @@ impl OssFileSvc {
             .ok_or_else(|| std::io::Error::other("Invalid file path"))?
             .to_string();
 
-        // 短事务一：占位
-        let tx = begin_transaction(db).await?;
-        let add_ro = OssObjSvc::add(
-            OssObjAddDto::builder()
-                .id(obj_id.into())
-                .path(file_path.clone())
-                .completed(false)
-                ._current_user_id(current_user_id)
-                ._current_ms(now_ms.into())
-                .build(),
-            Some(&tx),
-        )
-        .await?;
-        if add_ro.extra.is_none() {
-            return Err(SvcError::Runtime(anyhow!("新增对象失败")));
+        // 把「占位 → 落盘 → 定稿」整段包进一个 async 块，任何一步 `?` 失败都走
+        // 下面的统一收尾。落盘是多步 I/O：客户端断流（field.chunk()）、磁盘满
+        // （file.write_all()）、去重查询失败、定稿事务失败，任何一处提前返回，
+        // 之前都会留下「没有任何行指向的文件」—— 那种垃圾孤儿清理根本发现不了，
+        // 反复断传就能打满磁盘。用统一收尾保证失败路径一定删文件 + 删占位行。
+        let outcome: Result<Ro<OssObjRefVo>, SvcError> = async {
+            // 短事务一：占位
+            let tx = begin_transaction(db).await?;
+            let add_ro = OssObjSvc::add(
+                OssObjAddDto::builder()
+                    .id(obj_id.into())
+                    .path(file_path.clone())
+                    .completed(false)
+                    ._current_user_id(current_user_id)
+                    ._current_ms(now_ms.into())
+                    .build(),
+                Some(&tx),
+            )
+            .await?;
+            if add_ro.extra.is_none() {
+                return Err(SvcError::Runtime(anyhow!("新增对象失败")));
+            }
+            commit_transaction(tx).await?;
+
+            // 落盘：这一段没有任何事务
+            let (file_size_computed, hash_computed) = Self::receive_and_write(
+                hash_provided,
+                file_size_provided,
+                field,
+                &file_path,
+                oss_config,
+            )
+            .await?;
+
+            // 内容落定后才知道 hash：查一下是不是别人先传了同样的内容。
+            let existing =
+                OssObjSvc::get_by_hash_and_size(&hash_computed, &file_size_computed.into(), Some(db))
+                    .await?
+                    .extra;
+
+            // 命中已有对象时先删掉自己这份，再开事务。删除失败就直接返回错误：
+            // 此时占位行还在、文件可能还在，统一收尾能兜住；反过来把删除放进事务里，
+            // 一旦提交失败就会留下「行回滚了、文件已经没了」的空指向。
+            if existing.is_some() {
+                warn!("上传完成后发现相同内容已存在，删除本次写入的文件，引用指向已有对象");
+                fs::remove_file(&file_path).await?;
+            }
+
+            // 短事务二：定稿
+            let tx = begin_transaction(db).await?;
+            let obj_ref_ro = match existing {
+                Some(existing) => {
+                    let obj_ref_ro = Self::create_ref(
+                        bucket_id,
+                        file_name,
+                        get_file_ext(file_name),
+                        existing.id,
+                        current_user_id,
+                        now_ms,
+                        Some(&tx),
+                    )
+                    .await?;
+                    // 占位行没有任何引用，删掉，不必等孤儿清理
+                    OssObjSvc::del_by_id(obj_id.into(), Some(&tx)).await?;
+                    obj_ref_ro
+                }
+                None => {
+                    OssObjSvc::modify(
+                        OssObjModifyDto::builder()
+                            .id(obj_id.into())
+                            .hash(Some(hash_computed))
+                            .size(Some(file_size_computed.into()))
+                            .completed(true)
+                            ._current_user_id(current_user_id)
+                            ._current_ms(now_ms.into())
+                            .build(),
+                        Some(&tx),
+                    )
+                    .await?;
+                    Self::create_ref(
+                        bucket_id,
+                        file_name,
+                        get_file_ext(file_name),
+                        obj_id.into(),
+                        current_user_id,
+                        now_ms,
+                        Some(&tx),
+                    )
+                    .await?
+                }
+            };
+            commit_transaction(tx).await?;
+
+            Ok(obj_ref_ro.msg("上传成功".to_string()))
         }
-        commit_transaction(tx).await?;
+        .await;
 
-        // 落盘：这一段没有任何事务
-        let (file_size_computed, hash_computed) = match Self::receive_and_write(
-            hash_provided,
-            file_size_provided,
-            field,
-            &file_path,
-            oss_config,
-        )
-        .await
-        {
-            Ok(value) => value,
-            Err(error) => {
-                // 占位行留着也能被孤儿清理回收，但一次失败的请求没必要
-                // 占一个 id 和一行垃圾：能立刻删就立刻删。
-                Self::discard_placeholder(db, obj_id).await;
-                return Err(error);
+        if outcome.is_err() {
+            // 统一收尾：删已写入的文件（可能从未创建或已被 receive_and_write 删掉，
+            // NotFound 属正常）+ 删占位行。两步都尽力而为，不覆盖原始错误。
+            match fs::remove_file(&file_path).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => warn!("清理上传失败的文件 {file_path} 失败：{error}"),
             }
-        };
-
-        // 内容落定后才知道 hash：查一下是不是别人先传了同样的内容。
-        let existing =
-            OssObjSvc::get_by_hash_and_size(&hash_computed, &file_size_computed.into(), Some(db))
-                .await?
-                .extra;
-
-        // 命中已有对象时先删掉自己这份，再开事务。删除失败就直接返回错误：
-        // 此时占位行还在、文件可能还在，孤儿清理能兜住；反过来把删除放进事务里，
-        // 一旦提交失败就会留下「行回滚了、文件已经没了」的空指向。
-        if existing.is_some() {
-            warn!("上传完成后发现相同内容已存在，删除本次写入的文件，引用指向已有对象");
-            fs::remove_file(&file_path).await?;
+            Self::discard_placeholder(db, obj_id).await;
         }
 
-        // 短事务二：定稿
-        let tx = begin_transaction(db).await?;
-        let obj_ref_ro = match existing {
-            Some(existing) => {
-                let obj_ref_ro = Self::create_ref(
-                    bucket_id,
-                    file_name,
-                    get_file_ext(file_name),
-                    existing.id,
-                    current_user_id,
-                    now_ms,
-                    Some(&tx),
-                )
-                .await?;
-                // 占位行没有任何引用，删掉，不必等孤儿清理
-                OssObjSvc::del_by_id(obj_id.into(), Some(&tx)).await?;
-                obj_ref_ro
-            }
-            None => {
-                OssObjSvc::modify(
-                    OssObjModifyDto::builder()
-                        .id(obj_id.into())
-                        .hash(Some(hash_computed))
-                        .size(Some(file_size_computed.into()))
-                        .completed(true)
-                        ._current_user_id(current_user_id)
-                        ._current_ms(now_ms.into())
-                        .build(),
-                    Some(&tx),
-                )
-                .await?;
-                Self::create_ref(
-                    bucket_id,
-                    file_name,
-                    get_file_ext(file_name),
-                    obj_id.into(),
-                    current_user_id,
-                    now_ms,
-                    Some(&tx),
-                )
-                .await?
-            }
-        };
-        commit_transaction(tx).await?;
-
-        Ok(obj_ref_ro.msg("上传成功".to_string()))
+        outcome
     }
 
     /// # 尽力删掉失败上传留下的占位行
