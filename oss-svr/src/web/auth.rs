@@ -108,11 +108,17 @@ fn identity_header(headers: &HeaderMap, dev: bool) -> Result<HeaderValue, String
         .map_err(|_| format!("请求头 {USER_ID_HEADER_NAME} 不是合法的 ASCII 文本"))?;
     // 只做形状校验：真正解析用户还会由 `get_current_user_id()` 再做一次，
     // 这里提前拦是为了让读取类接口也能在身份缺失时统一 401。
-    text.trim()
+    //
+    // 控制器侧的 `get_current_user_id()` 直接 `parse()`、不会 trim。若这里放行
+    // 却原样写回带空白的头（如 " 123"），中间件过了、控制器却 400。因此解析时
+    // trim、写回也必须是 trim 后的规范化值，两处口径一致。
+    let user_id = text
+        .trim()
         .parse::<u64>()
         .map_err(|_| format!("请求头 {USER_ID_HEADER_NAME} 应为 u64，实际收到 {text:?}"))?;
 
-    Ok(value.clone())
+    Ok(HeaderValue::from_str(user_id.to_string().as_str())
+        .map_err(|_| format!("请求头 {USER_ID_HEADER_NAME} 无法规范化为数字"))?)
 }
 
 /// 统一 401 响应

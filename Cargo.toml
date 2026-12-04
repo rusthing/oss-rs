@@ -43,10 +43,12 @@ jobx-api = "1.0.0"
 jobx-api-client = "1.0.0"
 jobx-wkr = "1.0.0"
 
-idworker = "1.4.0"
+# 版本声明与 Cargo.lock 实际锁定的版本保持一致；[patch.crates-io] 指向本地源码，
+# 声明只用于「去掉 patch 后能拉到同 API 的版本」，写成旧版会拉到缺 API 的旧实现。
+idworker = "1.5.0"
 wheel-rs = "1.14.0"
-robotech = "1.17.0"
-robotech-macros = "1.17.0"
+robotech = "1.19.0"
+robotech-macros = "1.17.1"
 oss-api = "1.7.2"
 
 [patch.crates-io]

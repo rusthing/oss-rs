@@ -1,6 +1,6 @@
-use anyhow::{Context, anyhow};
 use robotech::macros::svc;
-use std::{fs, io};
+use std::io;
+use tokio::fs;
 use tracing::warn;
 use wheel_rs::time_utils::now_ms;
 
@@ -10,17 +10,23 @@ pub struct OssObjSvc;
 impl OssObjSvc {
     /// # 删除记录及文件
     ///
-    /// 根据提供的ID删除数据库中的相应记录，删除完成后会删除对象对应的文件，如果文件删除不成功则会回滚
+    /// 先删数据库行并提交，再删物理文件。顺序不可颠倒：文件与 DB 无法放在同一
+    /// 事务里，若「先删文件、后提交」，提交失败/回滚后就会留下「行还在、文件没了」
+    /// 的空指向，所有引用该对象的下载全部 404，且无法恢复。反过来「行先删、文件
+    /// 后删」最坏只留一个没有任何行指向的孤儿文件，周期清理也能靠磁盘扫描兜底。
+    ///
+    /// 文件删除用 `tokio::fs` 而非 `std::fs`：清理一页 500 条时同步 I/O 会连续
+    /// 阻塞 tokio worker，拖垮同 worker 上的其它请求。
     ///
     /// ## 参数
     /// * `id` - 要删除的记录的ID
-    /// * `current_user_id` - 当前用户ID，用于记录操作
-    /// * `db` - 数据库连接，如果未提供则使用全局数据库连接
+    /// * `db` - 数据库连接/事务；**传入的事务由调用方提交**，本方法在其内删行，
+    ///   文件删除仍安排在「本方法返回后」——因此调用方若传事务，需自行保证
+    ///   提交成功后再认为文件已被安全清理（孤儿文件不会造成错误指向）。
     ///
     /// ## 返回值
     /// * `Ok(Ro<Vo>)` - 删除成功，返回封装了Vo的Ro对象
-    /// * `Err(SvcError)` - 删除失败，可能因为记录不存在或其他数据库错误
-    #[db_unwrap(transaction_required)]
+    /// * `Err(SvcError)` - 删行失败，或文件删除遇到非 NotFound 的真实错误
     #[log_call]
     pub async fn del_with_file<C>(
         id: U64,
@@ -29,47 +35,68 @@ impl OssObjSvc {
     where
         C: ConnectionTrait,
     {
-        let ro = Self::del_by_id(id, Some(db)).await?;
+        // 第一段：删行。传了 db（可能是调用方事务）就直接在其中删；
+        // 没传则用全局连接开一个只包住「删行」的短事务，提交后才进入文件删除。
+        // commit 之后再删文件，最坏只是留下孤儿文件，不会出现「行在、文件丢」。
+        let ro = if let Some(db) = db {
+            Self::del_by_id(id, Some(db)).await?
+        } else {
+            let db_conn = robotech::db::get_db_conn()?;
+            let tx = begin_transaction(db_conn.as_ref()).await?;
+            let ro = Self::del_by_id(id, Some(&tx)).await?;
+            commit_transaction(tx).await?;
+            ro
+        };
+
+        // 第二段：删行已定稿，现在删文件（异步、不阻塞 worker）。
+        // NotFound 是幂等成功的正常情况；其它 IO 错误如实上报，但此时 DB 行
+        // 已删，调用方看到的 Err 只代表「文件没删掉」，不会再让行复活。
         if let Some(extra) = ro.extra.clone() {
             let path = extra.path;
-            // 删除文件
-            if let Err(e) = fs::remove_file(&path) {
+            if let Err(e) = fs::remove_file(&path).await {
                 match e.kind() {
                     io::ErrorKind::NotFound => {
-                        // 忽略文件不存在的错误
                         warn!("删除文件时发现路径不正确或文件不存在：{path}");
                     }
-                    _ => Err(SvcError::Runtime(anyhow!("删除文件失败"))).with_context(|| e)?,
+                    _ => return Err(SvcError::Io(e)),
                 }
             }
         }
         Ok(ro)
     }
 
-    /// # 删除孤立数据
+    /// # 删除孤立数据（手工兜底入口）
     ///
-    /// 删除那些在 `oss_obj_ref` 表中没有关联记录的 `oss_obj` 记录。
-    /// 这有助于清理孤立的数据，释放存储空间。
+    /// 删除那些在 `oss_obj_ref` 表中没有关联记录的 `oss_obj` 记录（已过滤
+    /// `completed = true`，不会碰在传占位行）。
+    ///
+    /// 与旧实现的区别：不再把整批包在一个事务里循环同步删文件。原来任一条
+    /// 删文件失败都会回滚整个事务，让已 unlink 的文件对应的行全部复活；
+    /// 现在每条走独立的「删行 + 提交 + 删文件」（[`Self::del_with_file`]），
+    /// 单条失败只告警、留待下一轮，不影响其它记录。
     ///
     /// ## 参数
-    /// * `current_user_id` - 当前用户ID，用于记录操作
     /// * `db` - 数据库连接，如果未提供则使用全局数据库连接
     ///
     /// ## 返回值
-    /// * `Ok(Ro<String>)` - 删除成功，返回删除记录数
-    /// * `Err(SvcError)` - 删除失败，可能因为数据库错误
-    #[db_unwrap(transaction_required)]
+    /// * `Ok(Ro<String>)` - 删除成功，正文带实际删掉的条数
+    /// * `Err(SvcError)` - 查询阶段失败（记录本身读取不了）
+    #[db_unwrap]
     #[log_call]
     pub async fn delete_orphaned<C>(#[skip_log] db: Option<&C>) -> Result<Ro<()>, SvcError>
     where
         C: ConnectionTrait,
     {
         let result = OssObjDao::find_orphaned(db).await?;
-        for item in result.into_iter() {
-            Self::del_with_file(item.id.into(), Some(db)).await?;
+        let mut deleted: u64 = 0;
+        for item in result {
+            match Self::del_with_file::<sea_orm::DatabaseTransaction>(item.id.into(), None).await {
+                Ok(_) => deleted += 1,
+                Err(error) => warn!("清理孤立对象 {} 失败，留待下一轮：{error}", item.id),
+            }
         }
 
-        Ok(Ro::success("删除孤立数据成功".to_string()))
+        Ok(Ro::success(format!("删除孤立数据成功，共 {deleted} 条")))
     }
 
     /// # 分批清理孤立对象（周期任务入口）

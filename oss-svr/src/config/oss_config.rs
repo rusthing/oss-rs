@@ -5,7 +5,7 @@ use robotech::cfg::CfgError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 use wheel_rs::config_utils::has_config_changed;
 
 const OSS_CONFIG_KEY: &str = "oss";
@@ -21,7 +21,19 @@ pub fn set_oss_config(config: &OssConfig) {
     OSS_CONFIG.store(Some(Arc::new(config.clone())));
 }
 
-pub fn setup_oss_config(oss_config: OssConfig, changed: &Option<HashMap<String, Value>>) {
+pub fn setup_oss_config(mut oss_config: OssConfig, changed: &Option<HashMap<String, Value>>) {
+    // 缓冲区为 0 会让读写循环原地打转：上传侧 `chunk_end = chunk_start + 0`
+    // 永远不前进（死循环、请求挂死），下载侧 `ReaderStream::with_capacity(_, 0)`
+    // 直接产出空 body 却仍按文件总长写 Content-Length。两者都会把客户端挂住，
+    // 所以在配置入口就纠正为默认值，而不是散落在各个使用点 defensively clamp。
+    if oss_config.upload_buffer_size.as_u64() == 0 {
+        warn!("[oss] upload-buffer-size 为 0，已纠正为默认值 {}", upload_buffer_size_default());
+        oss_config.upload_buffer_size = upload_buffer_size_default();
+    }
+    if oss_config.download_buffer_size.as_u64() == 0 {
+        warn!("[oss] download-buffer-size 为 0，已纠正为默认值 {}", download_buffer_size_default());
+        oss_config.download_buffer_size = download_buffer_size_default();
+    }
     info!("setup oss config...: {oss_config:?}");
     if changed
         .as_ref()

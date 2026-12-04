@@ -13,6 +13,7 @@ use axum::extract::Multipart;
 use axum::extract::multipart::Field;
 use axum::http::{HeaderMap, HeaderValue, header};
 use chrono::{Local, Utc};
+use regex::Regex;
 use robotech::api::{Ro, U64};
 use robotech::dao::{begin_transaction, commit_transaction};
 use robotech::env::{APP_ENV, EnvError};
@@ -20,8 +21,10 @@ use robotech::macros::db_unwrap;
 use robotech::svc::SvcError;
 use sea_orm::{ConnectionTrait, DbConn};
 use sha2::Digest;
+use std::borrow::Cow;
 use std::io::SeekFrom;
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 use tokio::fs;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -138,6 +141,18 @@ impl OssFileSvc {
                     );
                 }
                 Some("file") => {
+                    // 完整性校验字段必须成对出现，且都在 file 之前到达：
+                    // 服务端遇到 file 就直接读完整个请求体，之后到达的 hash/size
+                    // 根本不会被解析。若只放行「有其一」的组合，调用方以为传了
+                    // 指纹就会被静默跳过校验，等于声明的完整性保护失效。
+                    // 约定：不传指纹（服务端自己算 hash）合法；传则 hash + size 都要有。
+                    if hash_provided.is_some() != file_size_provided.is_some() {
+                        return Err(validator::ValidationError::new(
+                            "hash 与 size 必须同时提供，且都排在 file 字段之前",
+                        )
+                        .into());
+                    }
+
                     // 优先用 fileName 字段（用户可见名），没有再退回 part 自带的文件名。
                     let file_name = file_name_provided
                         .as_deref()
@@ -490,13 +505,6 @@ impl OssFileSvc {
     {
         let oss_config = get_oss_config()?;
 
-        // 解析Range头：格式为 "bytes=start-end" 或 "bytes=start-"
-        let (start, mut end) = match headers.get(header::RANGE) {
-            Some(range) => Self::parse_range(range)?,
-            // 如果没有Range头，则返回整个文件
-            None => (None, None),
-        };
-
         let obj_ref_vo: OssObjRefExVo = OssObjRefDao::get_ex_by_id(obj_ref_id.into(), db)
             .await?
             .map(|m| m.into())
@@ -505,6 +513,15 @@ impl OssFileSvc {
         if !obj_ref_vo.enabled {
             return Err(SvcError::NotFound(format!(
                 "对象引用已禁用, id: {}",
+                obj_ref_id
+            )));
+        }
+        // 桶被禁用后，桶内所有内容 URL 都必须失效：上传侧会拒绝禁用桶，
+        // 下载/预览却只看引用自身的 enabled，旧链接会继续可用（禁用形同虚设）。
+        // 这里与上传侧口径对齐，返回 NotFound 而不暴露「桶被禁用」这一内部状态。
+        if !obj_ref_vo.oss_bucket.enabled {
+            return Err(SvcError::NotFound(format!(
+                "对象引用所在存储桶已禁用, id: {}",
                 obj_ref_id
             )));
         }
@@ -524,16 +541,26 @@ impl OssFileSvc {
 
         let mut file = File::open(&obj_ref_vo.oss_obj.path).await?;
         let file_size = file.metadata().await?.len();
+
+        // Range 解析与越界判断都放在拿到 file_size 之后：416 响应必须携带
+        // `Content-Range: bytes */<file-size>`，早于此处无法给出文件总长。
+        // 控制器通过 ValidationError.code == "range_not_satisfiable" 识别并
+        // 映射为 416（框架默认把 Validation 一律映射为 400，见 ctrl_error）。
+        let (start, mut end) = match headers.get(header::RANGE) {
+            Some(range) => Self::parse_range(range).map_err(|_| Self::range_not_satisfiable(file_size))?,
+            // 没有 Range 头则返回整个文件
+            None => (None, None),
+        };
         let (chunk_size, body) = if let Some(start_pos) = start {
             // 空文件没有可返回的区间；`file_size - 1` 在空文件上会 u64 下溢。
             if file_size == 0 || start_pos >= file_size {
-                Err(validator::ValidationError::new("起始位置超过了文件末尾"))?;
+                return Err(Self::range_not_satisfiable(file_size));
             }
             // 结束位置缺省为文件末尾；显式给得比文件大时按文件末尾截断（RFC 9110 允许）。
             let end_pos = match end {
                 Some(end_pos) => {
                     if end_pos < start_pos {
-                        Err(validator::ValidationError::new("结束位置小于起始位置"))?;
+                        return Err(Self::range_not_satisfiable(file_size));
                     }
                     end_pos.min(file_size - 1)
                 }
@@ -661,37 +688,54 @@ impl OssFileSvc {
         Ok((file_size_computed, hash_computed))
     }
 
+    /// # 构造「Range 无法满足」错误（416）
+    ///
+    /// 框架的 `CtrlError` 把 `SvcError::Validation` 一律映射为 400，没有 416
+    /// 变体。这里用 `ValidationError.code` 作为约定标记，并把 `file_size` 放进
+    /// params；控制器识别到这个 code 就返回 416 + `Content-Range: bytes */size`
+    /// （RFC 9110 §14.4）。
+    #[allow(clippy::result_large_err)]
+    fn range_not_satisfiable(file_size: u64) -> SvcError {
+        let mut error = validator::ValidationError::new("range_not_satisfiable");
+        error.add_param(Cow::Borrowed("file_size"), &file_size);
+        SvcError::Validation(error)
+    }
+
+    /// # 解析 Range 头（只接受单个区间）
+    ///
+    /// 仅接受 RFC 9110 的 `bytes=start-end` / `bytes=start-` 两种单段形式：
+    /// 多段（`bytes=0-1,2-3`）、后缀区间（`bytes=-100`）、以及 `bytes=0-1-2`
+    /// 这种多出一个连字符的写法全部拒绝。旧实现用 `split('-')` 取前两段，
+    /// 会把 `0-1-2` 静默当成 `(0, 1)` 返回，属于解析错误。
+    ///
+    /// 这里只校验**语法**；越界（start 超过文件末尾、end < start）等拿到
+    /// `file_size` 后的判断在 [`Self::download`] 中完成，统一返回 416。
     #[allow(clippy::result_large_err)]
     fn parse_range(range: &HeaderValue) -> Result<(Option<u64>, Option<u64>), SvcError> {
-        // "bytes=500-999"  → (500, 999)
-        // "bytes=500-"     → (500, total-1)
+        static RANGE_RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^bytes=([0-9]+)-([0-9]*)$").unwrap());
+
         let range = range
             .to_str()
-            .map_err(|_| validator::ValidationError::new("无效的Range格式"))?;
-        let range = range
-            .strip_prefix("bytes=")
-            .ok_or_else(|| validator::ValidationError::new("无效的Range格式"))?;
+            .map_err(|_| validator::ValidationError::new("invalid_range"))?;
+        let captures = RANGE_RE
+            .captures(range)
+            .ok_or_else(|| validator::ValidationError::new("invalid_range"))?;
+        let start = captures
+            .get(1)
+            .ok_or_else(|| validator::ValidationError::new("invalid_range"))?
+            .as_str()
+            .parse::<u64>()
+            .map_err(|_| validator::ValidationError::new("invalid_range"))?;
+        let end = captures
+            .get(2)
+            .map(|m| m.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<u64>())
+            .transpose()
+            .map_err(|_| validator::ValidationError::new("invalid_range"))?;
 
-        let parts: Vec<&str> = range.split('-').collect();
-        let start = Some(
-            parts
-                .first()
-                .ok_or_else(|| validator::ValidationError::new("无效的Range格式"))?
-                .parse::<u64>()
-                .map_err(|_| validator::ValidationError::new("无效的Range格式"))?,
-        );
-        let end = if parts.len() > 1 && !parts[1].is_empty() {
-            // len>1，【1]取法没问题
-            Some(
-                parts[1]
-                    .parse::<u64>()
-                    .map_err(|_| validator::ValidationError::new("无效的Range格式"))?,
-            )
-        } else {
-            None
-        };
-
-        Ok((start, end))
+        Ok((Some(start), end))
     }
 
     /// # URL 扩展名与库里扩展名是否相容

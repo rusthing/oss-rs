@@ -133,7 +133,28 @@ async fn download_or_preview(
 ) -> Result<Response, CtrlError> {
     let (obj_id, ext) = parse_obj_id(&obj_id)?;
     let (file_name, ext, file_size, chunk_size, body, start, end) =
-        OssFileSvc::download::<DatabaseTransaction>(headers, obj_id, ext, None).await?;
+        match OssFileSvc::download::<DatabaseTransaction>(headers, obj_id, ext, None).await {
+            Ok(value) => value,
+            // Range 语法非法或越界：RFC 9110 要求 416 + Content-Range: bytes */size。
+            // 框架默认把 Validation 映射成 400，这里按约定 code 单独处理。
+            Err(robotech::svc::SvcError::Validation(error))
+                if error.code == "range_not_satisfiable" =>
+            {
+                let size = error
+                    .params
+                    .get("file_size")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes */{size}"))?,
+                );
+                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                return Ok((StatusCode::RANGE_NOT_SATISFIABLE, headers).into_response());
+            }
+            Err(error) => return Err(error.into()),
+        };
 
     let content_type = if mode == DownloadMode::Download {
         "application/octet-stream"
