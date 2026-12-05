@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   OSS 控制台 · 设计令牌
+   冷灰底 + 白色面板 + 靛蓝强调；ID / hash / 时间戳一律等宽。
+   令牌同时挂在 :root 与 .oss-federated 上：联邦窗口里同名变量不会被别的
+   Tailwind 应用串色（层级更深的 .oss-federated 优先）。
+   ========================================================================== */
+@theme {
+  --font-sans:
+    ui-sans-serif, -apple-system, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --color-canvas: #f5f7fb;
+  --color-surface: #ffffff;
+  --color-sunken: #f8fafc;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+
+  --color-ink: #101828;
+  --color-ink-soft: #344054;
+  --color-muted: #667085;
+
+  --color-accent: #2f6fed;
+  --color-accent-strong: #1d4ed8;
+  --color-accent-soft: #e8f0ff;
+  --color-on-accent: #ffffff;
+
+  --color-success: #17794a;
+  --color-success-soft: #e8f6ee;
+  --color-danger: #c0392b;
+  --color-danger-soft: #fdecea;
+  --color-on-danger: #ffffff;
+  --color-warn: #a2670a;
+  --color-warn-soft: #fff4e5;
+  --color-info: #2a5bd7;
+  --color-info-soft: #eaeffd;
+  --color-violet: #6344c6;
+  --color-violet-soft: #efeafc;
+
+  --radius-panel: 12px;
+  --shadow-panel: 0 1px 2px rgb(16 24 40 / 4%), 0 8px 24px -18px rgb(16 24 40 / 24%);
+  --shadow-float: 0 2px 8px rgb(16 24 40 / 8%), 0 24px 48px -24px rgb(16 24 40 / 32%);
+}
+
+.oss-federated {
+  --color-canvas: #f5f7fb;
+  --color-surface: #ffffff;
+  --color-sunken: #f8fafc;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+  --color-ink: #101828;
+  --color-ink-soft: #344054;
+  --color-muted: #667085;
+  --color-accent: #2f6fed;
+  --color-accent-strong: #1d4ed8;
+  --color-accent-soft: #e8f0ff;
+  --color-on-accent: #ffffff;
+  --color-success: #17794a;
+  --color-success-soft: #e8f6ee;
+  --color-danger: #c0392b;
+  --color-danger-soft: #fdecea;
+  --color-on-danger: #ffffff;
+  --color-warn: #a2670a;
+  --color-warn-soft: #fff4e5;
+  --color-info: #2a5bd7;
+  --color-info-soft: #eaeffd;
+  --color-violet: #6344c6;
+  --color-violet-soft: #efeafc;
+  --radius-panel: 12px;
+  --shadow-panel: 0 1px 2px rgb(16 24 40 / 4%), 0 8px 24px -18px rgb(16 24 40 / 24%);
+  --shadow-float: 0 2px 8px rgb(16 24 40 / 8%), 0 24px 48px -24px rgb(16 24 40 / 32%);
+}
+
+@layer base {
+  html:has(#root.oss-federated),
+  body:has(#root.oss-federated),
+  #root.oss-federated {
+    height: 100%;
+  }
+
+  .oss-federated {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  .oss-federated :focus-visible {
+    outline: 2px solid rgb(47 111 237 / 45%);
+    outline-offset: 2px;
+  }
+
+  .oss-federated .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  a[href],
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  label:has(> input[type="checkbox"]:not(:disabled)) {
+    cursor: pointer;
+  }
+
+  :disabled {
+    cursor: not-allowed;
+  }
+
+  .oss-federated ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .oss-federated ::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+  }
+}
+
+/* 自定义类统一加 oss- 前缀，避免和其他联邦应用的全局样式撞名。 */
+.oss-scroll-thin {
+  scrollbar-width: thin;
+}
+
+.oss-dropzone-active {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent) !important;
+}

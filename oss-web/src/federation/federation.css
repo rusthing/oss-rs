@@ -1,0 +1,45 @@
+/* 联邦窗口由宿主给定高度；暗色令牌只在本应用根节点下覆盖。 */
+.oss-federated {
+  height: 100%;
+  min-height: 100%;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+.oss-federated[data-theme="dark"] {
+  --color-canvas: #14171c;
+  --color-surface: #1d2128;
+  --color-sunken: #191d23;
+  --color-line: #303742;
+  --color-line-strong: #47505e;
+
+  --color-ink: #eef1f6;
+  --color-ink-soft: #c2c9d4;
+  --color-muted: #98a2b3;
+
+  --color-accent: #8db4ff;
+  --color-accent-strong: #b4cbff;
+  --color-accent-soft: #1c2b49;
+  --color-on-accent: #101a30;
+
+  --color-success: #62d39a;
+  --color-success-soft: #18382b;
+  --color-danger: #ff9187;
+  --color-danger-soft: #43211f;
+  --color-on-danger: #2a1210;
+  --color-warn: #e8b45a;
+  --color-warn-soft: #3d2f16;
+  --color-info: #8db0ff;
+  --color-info-soft: #1d2b4a;
+  --color-violet: #b39cff;
+  --color-violet-soft: #2c2447;
+
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -16px rgb(0 0 0 / 60%);
+  --shadow-float: 0 2px 8px rgb(0 0 0 / 40%), 0 24px 48px -24px rgb(0 0 0 / 70%);
+  color-scheme: dark;
+}
+
+/* 账号与登出由 uiam 宿主顶栏承载，联邦窗口内隐藏子应用自己的入口。 */
+.oss-federated [data-federated-hide-user] {
+  display: none !important;
+}

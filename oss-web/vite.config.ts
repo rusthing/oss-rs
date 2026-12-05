@@ -1,0 +1,68 @@
+import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { federation } from "@module-federation/vite";
+import { fileURLToPath, URL } from "node:url";
+import { scopeUtilities } from "./vite-plugin-scope-utilities.mjs";
+
+/**
+ * 开发期把 `/api`（或 `/oss-svr`）反代到 oss-svr（默认 127.0.0.1:9840，见 oss-svr.toml），
+ * 并剥掉第一段前缀 —— 后端真实路径是 `/oss/bucket/...`，不带代理前缀。
+ *
+ * 换后端地址：VITE_PROXY_TARGET=http://10.0.0.7:9840 pnpm dev
+ *
+ * 部署到子路径时 PUBLIC_BASE 必须与 nginx / gatex 的静态 location 一字不差，
+ * 否则 `/assets/*.js` 会 404：
+ *   PUBLIC_BASE=/oss-web/ pnpm build
+ */
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const base = env.PUBLIC_BASE?.trim() || "/";
+  const sharedReact = { singleton: true, allowNodeModulesSuffixMatch: true } as const;
+  const proxyTarget = env.VITE_PROXY_TARGET?.trim() || "http://127.0.0.1:9840";
+
+  return {
+    base,
+    plugins: [
+      federation({
+        name: "oss-web",
+        filename: "remoteEntry.js",
+        exposes: { "./oss-app": "./src/federation/OssFederatedApp.tsx" },
+        shared: {
+          react: sharedReact,
+          "react/jsx-runtime": sharedReact,
+          "react-dom": sharedReact,
+          "react-dom/client": sharedReact,
+        },
+        bundleAllCSS: true,
+        manifest: true,
+      }),
+      react(),
+      tailwindcss(),
+      // 多个 Tailwind 联邦同处一个文档时，工具类必须收进各自根节点，避免互相覆盖。
+      scopeUtilities(".oss-federated"),
+    ],
+    resolve: {
+      alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    },
+    server: {
+      port: 5179,
+      // 联邦 runtime 在 uiam 的 dev server 下要拿绝对地址取 remoteEntry.js。
+      origin: env.VITE_DEV_ORIGIN?.trim() || "http://localhost:5179",
+      proxy: {
+        "/api": {
+          target: proxyTarget,
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api/, ""),
+        },
+        "/oss-svr": {
+          target: proxyTarget,
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/oss-svr/, ""),
+        },
+      },
+    },
+    preview: { port: 4179 },
+    build: { target: "es2022", sourcemap: false },
+  };
+});

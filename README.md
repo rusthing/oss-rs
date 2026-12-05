@@ -14,6 +14,7 @@
 | `oss-api` | 契约层：`mo`（实体）/ `dto` / `vo`。服务端与客户端共用，加字段只改这里 |
 | `oss-api-client` | 调用方用的 HTTP 客户端（CRUD 由 `#[feign]` 生成，文件接口手写） |
 | `oss-svr` | 服务本体：`dao` / `svc` / `web`（ctrl、router、api_doc）/ `wkr` / `config` |
+| `oss-web` | 前端控制台：React + Vite + Tailwind，桶管理、文件台与上传进度；同时作为 uiam 联邦模块 `oss-web/oss-app` |
 | `model/` | PowerDesigner 模型（`.pdm` / `.ldm`）与导出的建表脚本 —— **库结构的唯一事实来源** |
 | `doc/` | 建模指南、升级数据库、手工测试文件上传 |
 
@@ -38,6 +39,24 @@ APP_PROFILE=prod cargo run
 配置源的环境变量前缀是 `APP`，但**只有顶层键**能被覆盖（如 `APP_PROFILE`）。
 `[db]`、`[web]` 这类嵌套段只能改配置文件或走配置中心 —— 框架没设层级分隔符，
 嵌套键要求环境变量名里带 `.`，shell 里写不出来。
+
+## 前端 oss-web
+
+`oss-web/` 是独立 Vite 工程，依赖本机 Node.js / pnpm。开发期直连本地 oss-svr：
+
+```bash
+cd oss-web
+pnpm install
+pnpm dev            # http://localhost:5179，/oss-svr 反代到 127.0.0.1:9840 并剥掉前缀
+pnpm typecheck
+pnpm build          # PUBLIC_BASE=/oss-web/，产物在 dist/
+```
+
+- 独立站用 `VITE_AUTH_MODE=disabled`（`.env.development`），请求固定带 `X-User-Id: 0`，与 `APP_PROFILE=dev` 的 oss-svr 对齐。
+- 生产构建走网关前缀 `VITE_API_BASE=/oss-svr`、`VITE_AUTH_MODE=required`，身份由adm的 HttpOnly Cookie 经网关注入。
+- 联邦模式暴露 `oss-web/oss-app`，uiam 桌面已登记 `oss` 应用；开发联调设 `VITE_OSS_REMOTE_ENTRY=http://localhost:5179/remoteEntry.js`。
+- 部署时需在网关静态路由加入 `/oss-web`（`spa = true`），`deploy-all.sh --with-web` 会把 `dist/` 发布到同名静态目录。
+- 上传进度走 XHR（fetch 无上传进度事件）；multipart 的 `file` 字段必须最后发送，前端只传 `fileName` + `file`，hash 由服务端按实际字节计算。
 
 ## 鉴权与部署位置
 
