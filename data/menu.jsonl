@@ -1,0 +1,3 @@
+{"a":"oss","t":"001","c":"overview","n":"概览","p":"/","cp":null,"lt":1,"ic":"layout-dashboard","v":true,"k":false,"en":true,"rm":"存储用量与最近上传"}
+{"a":"oss","t":"002","c":"buckets","n":"存储桶","p":"/buckets","cp":"buckets","lt":1,"ic":"database","v":true,"k":false,"en":true,"rm":null}
+{"a":"oss","t":"003","c":"files","n":"文件台","p":"/files","cp":"files","lt":1,"ic":"files","v":true,"k":false,"en":true,"rm":null}
