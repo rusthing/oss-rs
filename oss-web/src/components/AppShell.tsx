@@ -95,7 +95,7 @@ export function AppShell() {
         </header>
 
         <main className="oss-scroll-thin min-h-0 flex-1 overflow-auto p-5">
-          <div className="mx-auto max-w-[1200px]">
+          <div className="mx-auto flex h-full max-w-[1200px] flex-col">
             <Outlet />
           </div>
         </main>

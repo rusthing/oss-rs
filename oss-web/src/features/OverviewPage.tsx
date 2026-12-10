@@ -14,6 +14,7 @@ import { buckets, files } from "@/lib/api";
 import type { Bucket, FileRef } from "@/lib/api";
 import { formatBytes, formatTime, shortId } from "@/lib/format";
 import { Badge, Button, EmptyState, Panel, useToast } from "@/components/ui";
+import { TableShell, Th } from "@/components/data-table";
 
 interface OverviewData {
   bucketList: Bucket[];
@@ -111,15 +112,14 @@ export function OverviewPage() {
           {loading ? (
             <p className="py-10 text-center text-xs text-muted">正在加载…</p>
           ) : data?.recent.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] text-left text-sm">
+            <TableShell minWidth={620} fill={false} seq={false}>
                 <thead>
                   <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                    <th className="py-2 pr-3 font-medium">文件</th>
-                    <th className="py-2 pr-3 font-medium">存储桶</th>
-                    <th className="py-2 pr-3 font-medium text-right">大小</th>
-                    <th className="py-2 pr-3 font-medium">上传时间</th>
-                    <th className="py-2 font-medium text-right">操作</th>
+                    <Th>文件</Th>
+                    <Th>存储桶</Th>
+                    <Th align="right">大小</Th>
+                    <Th>上传时间</Th>
+                    <Th align="right">操作</Th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -161,8 +161,7 @@ export function OverviewPage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+            </TableShell>
           ) : (
             <EmptyState title="还没有文件引用" description="到文件台上传第一个文件吧。" />
           )}

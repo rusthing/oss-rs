@@ -108,19 +108,22 @@ export function Panel({
   actions,
   children,
   className = "",
+  bodyClassName = "p-5",
 }: {
   title?: string;
   description?: string;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** 内容区样式：列表页传 `flex min-h-0 flex-1 flex-col gap-3 p-5` 让表格吃满高度 */
+  bodyClassName?: string;
 }) {
   return (
     <section
-      className={`rounded-panel border border-line bg-surface shadow-panel ${className}`}
+      className={`rounded-panel flex flex-col border border-line bg-surface shadow-panel ${className}`}
     >
       {(title || actions) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
+        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">
             {title && <h2 className="text-[15px] font-semibold tracking-tight text-ink">{title}</h2>}
             {description && <p className="mt-1 text-xs leading-relaxed text-muted">{description}</p>}
@@ -128,7 +131,7 @@ export function Panel({
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className="p-5">{children}</div>
+      <div className={bodyClassName}>{children}</div>
     </section>
   );
 }

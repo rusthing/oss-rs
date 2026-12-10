@@ -21,6 +21,17 @@ import type { Bucket, FileRef, Page } from "@/lib/api";
 import { fileKind, formatBytes, formatTime, shortId } from "@/lib/format";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Badge, Button, EmptyState, Field, Modal, Panel, inputClass, useToast } from "@/components/ui";
+import { TableShell, Th } from "@/components/data-table";
+
+/** 列设置条目：与表头一一对应（序号列固定保留） */
+const COLUMNS = [
+  { key: "name", label: "文件" },
+  { key: "bucket", label: "存储桶" },
+  { key: "size", label: "大小" },
+  { key: "status", label: "状态" },
+  { key: "create", label: "上传时间" },
+  { key: "ops", label: "操作" },
+];
 
 export function FilesPage() {
   const toast = useToast();
@@ -30,6 +41,8 @@ export function FilesPage() {
   const [keyword, setKeyword] = useState("");
   const debouncedKeyword = useDebounce(keyword);
   const [page, setPage] = useState(1);
+  /** 排序：默认上传时间倒序；三态循环按后端 `_orderBy` 下发 */
+  const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
   const [data, setData] = useState<Page<FileRef> | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
@@ -70,6 +83,7 @@ export function FilesPage() {
         page,
         size: 20,
         keyword: debouncedKeyword,
+        orderBy: sort ? `${sort.key}:${sort.dir}` : "create_ms:desc",
       })
       .then((result) => {
         if (alive) setData(result);
@@ -84,7 +98,16 @@ export function FilesPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBucket, page, debouncedKeyword, reloadKey]);
+  }, [selectedBucket, page, debouncedKeyword, reloadKey, sort]);
+
+  /** 三态：未激活 → 升序 → 降序 → 未激活（回到默认上传时间倒序） */
+  const handleSort = (key: string) => {
+    setPage(1);
+    setSort((current) => {
+      if (current?.key !== key) return { key, dir: "asc" };
+      return current.dir === "asc" ? { key, dir: "desc" } : null;
+    });
+  };
 
   const setBucket = (id: string) => {
     if (id) setParams({ bucket: id });
@@ -190,7 +213,7 @@ export function FilesPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="flex h-full min-h-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">文件台</h2>
@@ -295,6 +318,8 @@ export function FilesPage() {
       </Panel>
 
       <Panel
+        className="min-h-0 flex-1"
+        bodyClassName="flex min-h-0 flex-1 flex-col p-5"
         title="文件引用"
         description={`共 ${total} 条引用${selectedBucketName ? ` · 桶 ${selectedBucketName}` : ""}`}
         actions={
@@ -316,16 +341,37 @@ export function FilesPage() {
           <p className="py-12 text-center text-xs text-muted">正在加载…</p>
         ) : rows.length ? (
           <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-sm">
+            <TableShell
+              pageKey="files"
+              minWidth={900}
+              total={total}
+              onRefresh={() => setReloadKey((key) => key + 1)}
+              refreshing={loading}
+              columns={COLUMNS}
+              footer={
+                <div className="flex items-center justify-between text-xs text-muted">
+                  <span>
+                    第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
+                      上一页
+                    </Button>
+                    <Button size="sm" disabled={page * 20 >= total} onClick={() => setPage((value) => value + 1)}>
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              }
+            >
                 <thead>
                   <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                    <th className="py-2 pr-3 font-medium">文件</th>
-                    <th className="py-2 pr-3 font-medium">存储桶</th>
-                    <th className="py-2 pr-3 font-medium text-right">大小</th>
-                    <th className="py-2 pr-3 font-medium">状态</th>
-                    <th className="py-2 pr-3 font-medium">上传时间</th>
-                    <th className="py-2 font-medium text-right">操作</th>
+                    <Th sortKey="name" sort={sort} onSort={handleSort}>文件</Th>
+                    <Th>存储桶</Th>
+                    <Th align="right">大小</Th>
+                    <Th sortKey="enabled" sort={sort} onSort={handleSort}>状态</Th>
+                    <Th sortKey="create_ms" sort={sort} onSort={handleSort}>上传时间</Th>
+                    <Th align="right">操作</Th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -379,19 +425,7 @@ export function FilesPage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-            <div className="mt-4 flex items-center justify-between text-xs text-muted">
-              <span>第 {page} / {Math.max(1, Math.ceil(total / 20))} 页</span>
-              <div className="flex gap-2">
-                <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
-                  上一页
-                </Button>
-                <Button size="sm" disabled={page * 20 >= total} onClick={() => setPage((value) => value + 1)}>
-                  下一页
-                </Button>
-              </div>
-            </div>
+            </TableShell>
           </>
         ) : (
           <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" />

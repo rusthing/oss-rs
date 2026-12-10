@@ -13,14 +13,25 @@ import type { Bucket, BucketInput, Page } from "@/lib/api";
 import { formatTime, shortId } from "@/lib/format";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Badge, Button, EmptyState, Field, Modal, Panel, inputClass, useToast } from "@/components/ui";
+import { TableShell, Th } from "@/components/data-table";
 
 const EMPTY_FORM: BucketInput = { name: "", remark: null, enabled: true };
+
+/** 列设置条目：与表头一一对应（序号列固定保留） */
+const COLUMNS = [
+  { key: "name", label: "名称" },
+  { key: "remark", label: "备注" },
+  { key: "enabled", label: "状态" },
+  { key: "create", label: "创建时间" },
+  { key: "ops", label: "操作" },
+];
 
 export function BucketsPage() {
   const toast = useToast();
   const [keyword, setKeyword] = useState("");
   const debouncedKeyword = useDebounce(keyword);
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>({ key: "name", dir: "asc" });
   const [data, setData] = useState<Page<Bucket> | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
@@ -37,7 +48,7 @@ export function BucketsPage() {
     let alive = true;
     setLoading(true);
     buckets
-      .page({ page, size: 20, keyword: debouncedKeyword, orderBy: "name:asc" })
+      .page({ page, size: 20, keyword: debouncedKeyword, orderBy: sort ? `${sort.key}:${sort.dir}` : "name:asc" })
       .then((result) => {
         if (alive) setData(result);
       })
@@ -107,11 +118,20 @@ export function BucketsPage() {
     }
   };
 
+  /** 三态：未激活 → 升序 → 降序 → 未激活（回到默认 name 升序） */
+  const handleSort = (key: string) => {
+    setPage(1);
+    setSort((current) => {
+      if (current?.key !== key) return { key, dir: "asc" };
+      return current.dir === "asc" ? { key, dir: "desc" } : null;
+    });
+  };
+
   const total = Number(data?.total ?? 0);
   const rows = data?.list ?? [];
 
   return (
-    <div className="space-y-5">
+    <div className="flex h-full min-h-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">存储桶</h2>
@@ -130,6 +150,8 @@ export function BucketsPage() {
       </div>
 
       <Panel
+        className="min-h-0 flex-1"
+        bodyClassName="flex min-h-0 flex-1 flex-col p-5"
         title="桶列表"
         description={`共 ${total} 个存储桶`}
         actions={
@@ -151,15 +173,36 @@ export function BucketsPage() {
           <p className="py-12 text-center text-xs text-muted">正在加载…</p>
         ) : rows.length ? (
           <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
+            <TableShell
+              pageKey="buckets"
+              minWidth={760}
+              total={total}
+              onRefresh={() => setReloadKey((key) => key + 1)}
+              refreshing={loading}
+              columns={COLUMNS}
+              footer={
+                <div className="flex items-center justify-between text-xs text-muted">
+                  <span>
+                    第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
+                      上一页
+                    </Button>
+                    <Button size="sm" disabled={page * 20 >= total} onClick={() => setPage((value) => value + 1)}>
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              }
+            >
                 <thead>
                   <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                    <th className="py-2 pr-3 font-medium">名称</th>
-                    <th className="py-2 pr-3 font-medium">备注</th>
-                    <th className="py-2 pr-3 font-medium">状态</th>
-                    <th className="py-2 pr-3 font-medium">创建时间</th>
-                    <th className="py-2 font-medium text-right">操作</th>
+                    <Th sortKey="name" sort={sort} onSort={handleSort}>名称</Th>
+                    <Th sortKey="remark" sort={sort} onSort={handleSort}>备注</Th>
+                    <Th sortKey="enabled" sort={sort} onSort={handleSort}>状态</Th>
+                    <Th sortKey="create_ms" sort={sort} onSort={handleSort}>创建时间</Th>
+                    <Th align="right">操作</Th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -200,19 +243,7 @@ export function BucketsPage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-            <div className="mt-4 flex items-center justify-between text-xs text-muted">
-              <span>第 {page} / {Math.max(1, Math.ceil(total / 20))} 页</span>
-              <div className="flex gap-2">
-                <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
-                  上一页
-                </Button>
-                <Button size="sm" disabled={page * 20 >= total} onClick={() => setPage((value) => value + 1)}>
-                  下一页
-                </Button>
-              </div>
-            </div>
+            </TableShell>
           </>
         ) : (
           <EmptyState title="没有匹配的存储桶" description="换个关键字，或新建一个桶开始使用。" />
