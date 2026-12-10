@@ -109,10 +109,7 @@ export function OverviewPage() {
             </Link>
           }
         >
-          {loading ? (
-            <p className="py-10 text-center text-xs text-muted">正在加载…</p>
-          ) : data?.recent.length ? (
-            <TableShell minWidth={620} fill={false} seq={false}>
+          <TableShell minWidth={620} fill={false} seq={false}>
                 <thead>
                   <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
                     <Th>文件</Th>
@@ -123,7 +120,19 @@ export function OverviewPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {data.recent.map((ref) => (
+                  {loading && (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-xs text-muted">正在加载…</td>
+                    </tr>
+                  )}
+                  {!loading && !data?.recent.length && (
+                    <tr>
+                      <td colSpan={5}>
+                        <EmptyState title="还没有文件引用" description="到文件台上传第一个文件吧。" />
+                      </td>
+                    </tr>
+                  )}
+                  {data?.recent.map((ref) => (
                     <tr key={ref.id} className="hover:bg-sunken/60">
                       <td className="py-2.5 pr-3">
                         <div className="max-w-[220px] truncate font-medium text-ink" title={ref.name}>
@@ -161,10 +170,7 @@ export function OverviewPage() {
                     </tr>
                   ))}
                 </tbody>
-            </TableShell>
-          ) : (
-            <EmptyState title="还没有文件引用" description="到文件台上传第一个文件吧。" />
-          )}
+          </TableShell>
         </Panel>
 
         <div className="space-y-4">

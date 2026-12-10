@@ -337,11 +337,7 @@ export function FilesPage() {
           </div>
         }
       >
-        {loading ? (
-          <p className="py-12 text-center text-xs text-muted">正在加载…</p>
-        ) : rows.length ? (
-          <>
-            <TableShell
+        <TableShell
               pageKey="files"
               minWidth={900}
               total={total}
@@ -375,6 +371,18 @@ export function FilesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
+                  {loading && (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-xs text-muted">正在加载…</td>
+                    </tr>
+                  )}
+                  {!loading && !rows.length && (
+                    <tr>
+                      <td colSpan={5}>
+                        <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" />
+                      </td>
+                    </tr>
+                  )}
                   {rows.map((ref) => (
                     <tr key={ref.id} className="hover:bg-sunken/60">
                       <td className="py-3 pr-3">
@@ -425,11 +433,7 @@ export function FilesPage() {
                     </tr>
                   ))}
                 </tbody>
-            </TableShell>
-          </>
-        ) : (
-          <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" />
-        )}
+        </TableShell>
       </Panel>
 
       <Modal

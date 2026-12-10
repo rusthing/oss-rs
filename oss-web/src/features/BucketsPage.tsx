@@ -169,11 +169,7 @@ export function BucketsPage() {
           </div>
         }
       >
-        {loading ? (
-          <p className="py-12 text-center text-xs text-muted">正在加载…</p>
-        ) : rows.length ? (
-          <>
-            <TableShell
+        <TableShell
               pageKey="buckets"
               minWidth={760}
               total={total}
@@ -206,6 +202,18 @@ export function BucketsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
+                  {loading && (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-xs text-muted">正在加载…</td>
+                    </tr>
+                  )}
+                  {!loading && !rows.length && (
+                    <tr>
+                      <td colSpan={5}>
+                        <EmptyState title="没有匹配的存储桶" description="换个关键字，或新建一个桶开始使用。" />
+                      </td>
+                    </tr>
+                  )}
                   {rows.map((bucket) => (
                     <tr key={bucket.id} className="hover:bg-sunken/60">
                       <td className="py-3 pr-3">
@@ -243,11 +251,7 @@ export function BucketsPage() {
                     </tr>
                   ))}
                 </tbody>
-            </TableShell>
-          </>
-        ) : (
-          <EmptyState title="没有匹配的存储桶" description="换个关键字，或新建一个桶开始使用。" />
-        )}
+        </TableShell>
       </Panel>
 
       <Modal
