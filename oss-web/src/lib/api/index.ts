@@ -4,7 +4,7 @@
  * - 引用：`/oss/obj-ref/*`（search/page-ex 带桶与对象信息）
  * - 文件：`/oss/file/upload/{bucket}`、`/oss/file/download/{id}`、`/oss/file/preview/{id}`
  */
-import { authHeaders, handleUnauthorized } from "../auth-core";
+import { authHeaders, handleUnauthorized } from "@/lib/auth-core";
 import { API_BASE, ApiError, apiUrl, request } from "./http";
 import type {
   Bucket,
@@ -114,16 +114,14 @@ export function uploadFile(
       reject(
         new ApiError(
           payload?.msg || payload?.detail || `上传失败（HTTP ${xhr.status}）`,
-          xhr.status,
-          payload?.result,
-          payload?.code,
+          { status: xhr.status, result: payload?.result, code: payload?.code, detail: payload?.detail },
         ),
       );
     };
 
     xhr.onerror = () => {
       cleanup();
-      reject(new ApiError("上传中断：无法连接到对象存储服务", 0));
+      reject(new ApiError("上传中断：无法连接到对象存储服务", { status: 0 }));
     };
     xhr.onabort = () => {
       cleanup();

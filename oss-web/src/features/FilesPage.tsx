@@ -20,7 +20,9 @@ import { buckets, files, uploadFile } from "@/lib/api";
 import type { Bucket, FileRef, Page } from "@/lib/api";
 import { fileKind, formatBytes, formatTime, shortId } from "@/lib/format";
 import { useDebounce } from "@/hooks/use-debounce";
-import { Badge, Button, EmptyState, Field, Modal, Panel, inputClass, useToast } from "@/components/ui";
+import { Badge, Button, EmptyState, Field, Input, Panel, Select } from "@/components/ui/primitives";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
 import { TableShell, Th } from "@/components/data-table";
 
 /** 列设置条目：与表头一一对应（序号列固定保留） */
@@ -57,6 +59,8 @@ export function FilesPage() {
   const [previewTarget, setPreviewTarget] = useState<FileRef | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileRef | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [auditPassword, setAuditPassword] = useState("");
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -86,7 +90,7 @@ export function FilesPage() {
         orderBy: sort ? `${sort.key}:${sort.dir}` : "create_ms:desc",
       })
       .then((result) => {
-        if (alive) setData(result);
+        if (alive) setData(result ?? null);
       })
       .catch((error: unknown) => {
         if (alive) toast.error(error instanceof Error ? error.message : "加载文件列表失败");
@@ -162,16 +166,37 @@ export function FilesPage() {
   const remove = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setAuditError(null);
+    let verified = false;
     try {
+      const result = await verifyAuditPassword(auditPassword);
+      verified = true;
+      if (result?.pswdKind === "login") toast.info("当前账号未设置审核口令，已按登录口令校验通过");
       await files.remove(deleteTarget.id);
       toast.success("文件引用已删除");
       setDeleteTarget(null);
+      setAuditPassword("");
       setReloadKey((key) => key + 1);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "删除文件引用失败");
+      const message = error instanceof Error ? error.message : "删除文件引用失败";
+      if (!verified) setAuditError(message);
+      else toast.error(message);
     } finally {
       setDeleting(false);
     }
+  };
+
+  const openDelete = (file: FileRef) => {
+    setDeleteTarget(file);
+    setAuditPassword("");
+    setAuditError(null);
+  };
+
+  const closeDelete = () => {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setAuditPassword("");
+    setAuditError(null);
   };
 
   const total = Number(data?.total ?? 0);
@@ -295,8 +320,7 @@ export function FilesPage() {
 
           <div className="space-y-4">
             <Field label="目标存储桶">
-              <select
-                className={inputClass}
+              <Select
                 value={selectedBucket}
                 onChange={(event) => setBucket(event.target.value)}
               >
@@ -307,7 +331,7 @@ export function FilesPage() {
                     {bucket.enabled ? "" : "（已禁用）"}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
             <div className="rounded-lg border border-line bg-sunken p-3 text-[11px] leading-relaxed text-muted">
               上传接口要求 multipart 的 <code className="font-mono">file</code> 字段排在最后；
@@ -325,8 +349,8 @@ export function FilesPage() {
         actions={
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted" />
-            <input
-              className={`${inputClass} h-8 w-52 pl-8 text-xs`}
+            <Input
+              className="h-8 w-52 pl-8 text-xs"
               placeholder="搜索文件名 / URL"
               value={keyword}
               onChange={(event) => {
@@ -425,7 +449,7 @@ export function FilesPage() {
                             <Download className="h-3.5 w-3.5" />
                             下载
                           </a>
-                          <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(ref)} title="删除引用">
+                          <Button size="sm" variant="ghost" onClick={() => openDelete(ref)} title="删除引用">
                             <Trash2 className="h-3.5 w-3.5 text-danger" />
                           </Button>
                         </div>
@@ -440,7 +464,8 @@ export function FilesPage() {
         open={!!previewTarget}
         title={previewTarget ? `预览 · ${previewTarget.name}` : "预览"}
         onClose={() => setPreviewTarget(null)}
-        wide
+        dismissable
+        width="max-w-5xl"
       >
         {previewTarget && previewBody(previewTarget)}
       </Modal>
@@ -448,22 +473,38 @@ export function FilesPage() {
       <Modal
         open={!!deleteTarget}
         title="删除文件引用"
-        onClose={() => setDeleteTarget(null)}
+        onClose={closeDelete}
+        dismissable={!deleting}
         footer={
           <>
-            <Button size="sm" onClick={() => setDeleteTarget(null)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => void remove()} disabled={deleting}>
-              {deleting ? "删除中…" : "确认删除"}
+            <Button size="sm" onClick={closeDelete} disabled={deleting}>取消</Button>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={deleting}
+              onClick={() => void remove()}
+              disabled={!auditPassword.trim()}
+            >
+              确认删除
             </Button>
           </>
         }
       >
-        <div className="flex gap-3 rounded-lg border border-danger/20 bg-danger-soft p-3 text-xs leading-relaxed text-danger">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            将删除引用 <strong className="font-mono">{deleteTarget?.name}</strong>。
-            物理对象只有在没有任何引用指向它时，才会被服务端孤儿清理任务回收；本次操作不可恢复。
-          </span>
+        <div className="space-y-4">
+          <div className="flex gap-3 rounded-lg border border-danger/20 bg-danger-soft p-3 text-xs leading-relaxed text-danger">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              将删除引用 <strong className="font-mono">{deleteTarget?.name}</strong>。
+              物理对象只有在没有任何引用指向它时，才会被服务端孤儿清理任务回收；本次操作不可恢复。
+            </span>
+          </div>
+          <AuditPasswordField
+            value={auditPassword}
+            onChange={setAuditPassword}
+            error={auditError ?? undefined}
+            disabled={deleting}
+            autoFocus
+          />
         </div>
       </Modal>
     </div>

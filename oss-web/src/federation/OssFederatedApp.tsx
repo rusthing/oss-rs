@@ -6,8 +6,13 @@
  */
 import { useEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AppRoutes } from "@/App";
-import { ToastProvider } from "@/components/ui";
+import "@/app-navigation";
+import { AuthProvider, useAuth } from "@/auth/AuthContext";
+import { ConfirmProvider, ToastProvider } from "@/components/ui/overlay";
+import { markFederated } from "@/lib/shell";
+import { titleOfPath } from "./title";
 import "@/styles.css";
 import "./federation.css";
 
@@ -22,22 +27,16 @@ export interface OssFederatedProps {
   navRef?: { current: { go: (path: string) => void } | null };
 }
 
-const PATH_TITLES: Record<string, string> = {
-  "/": "对象存储总览",
-  "/buckets": "存储桶",
-  "/files": "文件台",
-};
-
-function titleOf(pathname: string): string {
-  return PATH_TITLES[pathname] ?? "对象存储";
-}
+markFederated();
 
 function RouteReporter({ onRoute }: { onRoute?: OssFederatedProps["onRoute"] }) {
   const { pathname } = useLocation();
+  const { authz } = useAuth();
+  const title = titleOfPath(pathname, authz?.menus ?? []);
   useEffect(() => {
     if (pathname === "/login") return;
-    onRoute?.(pathname, titleOf(pathname));
-  }, [pathname, onRoute]);
+    onRoute?.(pathname, title);
+  }, [pathname, title, onRoute]);
   return null;
 }
 
@@ -60,6 +59,10 @@ function NavBridge({ navRef }: { navRef?: OssFederatedProps["navRef"] }) {
   return null;
 }
 
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } },
+});
+
 export default function OssFederatedApp({
   theme = "light",
   initialPath = "/",
@@ -69,13 +72,19 @@ export default function OssFederatedApp({
   const entry = initialPath.startsWith("/") ? initialPath : "/";
   return (
     <div className="oss-federated" data-theme={theme}>
-      <ToastProvider>
+      <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={[entry]}>
-          <RouteReporter onRoute={onRoute} />
-          <NavBridge navRef={navRef} />
-          <AppRoutes />
+          <AuthProvider>
+            <ToastProvider>
+              <ConfirmProvider>
+                <RouteReporter onRoute={onRoute} />
+                <NavBridge navRef={navRef} />
+                <AppRoutes />
+              </ConfirmProvider>
+            </ToastProvider>
+          </AuthProvider>
         </MemoryRouter>
-      </ToastProvider>
+      </QueryClientProvider>
     </div>
   );
 }

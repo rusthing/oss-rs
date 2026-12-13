@@ -60,9 +60,19 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/oss-svr/, ""),
         },
+        // 统一登录 / 权限 / 审核口令：/adm-rs-svr/adm/auth/... → adm-svr /adm/auth/...
+        "/adm-rs-svr": {
+          target: env.VITE_ADM_PROXY_TARGET?.trim() || "http://127.0.0.1:9007",
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/adm-rs-svr/, ""),
+        },
       },
     },
     preview: { port: 4179 },
     build: { target: "es2022", sourcemap: false },
+    test: {
+      environment: "node",
+      include: ["src/**/*.test.{ts,tsx}"],
+    },
   };
 });

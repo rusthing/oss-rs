@@ -1,14 +1,35 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import { BrowserRouter, HashRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "@/auth/AuthContext";
+import { ConfirmProvider, ToastProvider } from "@/components/ui/overlay";
+import App from "@/App";
+import "@/app-navigation";
 import "./styles.css";
 
-// 独立站根节点也要带联邦作用域类：构建产物的 Tailwind 工具类被收进了
-// @scope (.oss-federated)，不带这个类独立站会整页丢样式。
+const basename = import.meta.env.BASE_URL.replace(/\/$/, "") || "/";
+const useHashRouter = import.meta.env.VITE_ROUTER === "hash";
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } },
+});
+
+const tree = (
+  <QueryClientProvider client={queryClient}>
+    <AuthProvider>
+      <ToastProvider>
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>
+      </ToastProvider>
+    </AuthProvider>
+  </QueryClientProvider>
+);
+
 document.getElementById("root")!.classList.add("oss-federated");
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
-    <App />
+    {useHashRouter ? <HashRouter>{tree}</HashRouter> : <BrowserRouter basename={basename}>{tree}</BrowserRouter>}
   </StrictMode>,
 );

@@ -1,0 +1,8 @@
+{
+  "app": "oss",
+  "components": [
+    "buckets",
+    "files",
+    "overview"
+  ]
+}

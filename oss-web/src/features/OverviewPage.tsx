@@ -13,7 +13,8 @@ import {
 import { buckets, files } from "@/lib/api";
 import type { Bucket, FileRef } from "@/lib/api";
 import { formatBytes, formatTime, shortId } from "@/lib/format";
-import { Badge, Button, EmptyState, Panel, useToast } from "@/components/ui";
+import { Badge, Button, EmptyState, Panel } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/overlay";
 import { TableShell, Th } from "@/components/data-table";
 
 interface OverviewData {

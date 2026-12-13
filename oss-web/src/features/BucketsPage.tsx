@@ -12,7 +12,9 @@ import { buckets } from "@/lib/api";
 import type { Bucket, BucketInput, Page } from "@/lib/api";
 import { formatTime, shortId } from "@/lib/format";
 import { useDebounce } from "@/hooks/use-debounce";
-import { Badge, Button, EmptyState, Field, Modal, Panel, inputClass, useToast } from "@/components/ui";
+import { Badge, Button, EmptyState, Field, Input, Panel } from "@/components/ui/primitives";
+import { Modal, useToast } from "@/components/ui/overlay";
+import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
 import { TableShell, Th } from "@/components/data-table";
 
 const EMPTY_FORM: BucketInput = { name: "", remark: null, enabled: true };
@@ -43,6 +45,8 @@ export function BucketsPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<Bucket | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [auditPassword, setAuditPassword] = useState("");
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -50,7 +54,7 @@ export function BucketsPage() {
     buckets
       .page({ page, size: 20, keyword: debouncedKeyword, orderBy: sort ? `${sort.key}:${sort.dir}` : "name:asc" })
       .then((result) => {
-        if (alive) setData(result);
+        if (alive) setData(result ?? null);
       })
       .catch((error: unknown) => {
         if (alive) toast.error(error instanceof Error ? error.message : "加载存储桶失败");
@@ -105,17 +109,38 @@ export function BucketsPage() {
   const remove = async (cascade: boolean) => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setAuditError(null);
+    let verified = false;
     try {
+      const result = await verifyAuditPassword(auditPassword);
+      verified = true;
+      if (result?.pswdKind === "login") toast.info("当前账号未设置审核口令，已按登录口令校验通过");
       if (cascade) await buckets.removeCascade(deleteTarget.id);
       else await buckets.remove(deleteTarget.id);
       toast.success(cascade ? "存储桶及其引用已删除" : "存储桶已删除");
       setDeleteTarget(null);
+      setAuditPassword("");
       setReloadKey((key) => key + 1);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "删除存储桶失败");
+      const message = error instanceof Error ? error.message : "删除存储桶失败";
+      if (!verified) setAuditError(message);
+      else toast.error(message);
     } finally {
       setDeleting(false);
     }
+  };
+
+  const openDelete = (bucket: Bucket) => {
+    setDeleteTarget(bucket);
+    setAuditPassword("");
+    setAuditError(null);
+  };
+
+  const closeDelete = () => {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setAuditPassword("");
+    setAuditError(null);
   };
 
   /** 三态：未激活 → 升序 → 降序 → 未激活（回到默认 name 升序） */
@@ -157,8 +182,8 @@ export function BucketsPage() {
         actions={
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted" />
-            <input
-              className={`${inputClass} h-8 w-52 pl-8 text-xs`}
+            <Input
+              className="h-8 w-52 pl-8 text-xs"
               placeholder="搜索桶名 / 备注"
               value={keyword}
               onChange={(event) => {
@@ -242,7 +267,7 @@ export function BucketsPage() {
                             <Pencil className="h-3.5 w-3.5" />
                             编辑
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(bucket)}>
+                          <Button size="sm" variant="ghost" onClick={() => openDelete(bucket)}>
                             <Trash2 className="h-3.5 w-3.5 text-danger" />
                             删除
                           </Button>
@@ -258,6 +283,7 @@ export function BucketsPage() {
         open={editorOpen}
         title={editing ? `编辑存储桶 · ${editing.name}` : "新建存储桶"}
         onClose={() => setEditorOpen(false)}
+        dismissable={!saving}
         footer={
           <>
             <Button size="sm" onClick={() => setEditorOpen(false)}>取消</Button>
@@ -269,8 +295,7 @@ export function BucketsPage() {
       >
         <form onSubmit={submit} className="space-y-4">
           <Field label="桶名称" hint="1~50 个字符；创建后不建议修改，磁盘路径按桶名生成">
-            <input
-              className={inputClass}
+            <Input
               value={form.name}
               onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
               placeholder="例如 assets"
@@ -279,8 +304,7 @@ export function BucketsPage() {
             />
           </Field>
           <Field label="备注">
-            <input
-              className={inputClass}
+            <Input
               value={form.remark ?? ""}
               onChange={(event) =>
                 setForm((current) => ({ ...current, remark: event.target.value || null }))
@@ -304,25 +328,47 @@ export function BucketsPage() {
       <Modal
         open={!!deleteTarget}
         title={`删除存储桶 · ${deleteTarget?.name ?? ""}`}
-        onClose={() => setDeleteTarget(null)}
+        onClose={closeDelete}
+        dismissable={!deleting}
         footer={
           <>
-            <Button size="sm" onClick={() => setDeleteTarget(null)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => remove(false)} disabled={deleting}>
+            <Button size="sm" onClick={closeDelete} disabled={deleting}>取消</Button>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={deleting}
+              onClick={() => void remove(false)}
+              disabled={!auditPassword.trim()}
+            >
               仅删除桶记录
             </Button>
-            <Button size="sm" variant="danger" onClick={() => remove(true)} disabled={deleting}>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={deleting}
+              onClick={() => void remove(true)}
+              disabled={!auditPassword.trim()}
+            >
               级联删除
             </Button>
           </>
         }
       >
-        <div className="flex gap-3 rounded-lg border border-danger/20 bg-danger-soft p-3 text-xs leading-relaxed text-danger">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            删除不可恢复。若桶下还有文件引用，普通删除会被外键约束拒绝；
-            「级联删除」会先删除该桶下的全部引用，失去引用的物理对象由服务端孤儿任务回收。
-          </span>
+        <div className="space-y-4">
+          <div className="flex gap-3 rounded-lg border border-danger/20 bg-danger-soft p-3 text-xs leading-relaxed text-danger">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              删除不可恢复。若桶下还有文件引用，普通删除会被外键约束拒绝；
+              「级联删除」会先删除该桶下的全部引用，失去引用的物理对象由服务端孤儿任务回收。
+            </span>
+          </div>
+          <AuditPasswordField
+            value={auditPassword}
+            onChange={setAuditPassword}
+            error={auditError ?? undefined}
+            disabled={deleting}
+            autoFocus
+          />
         </div>
       </Modal>
     </div>
