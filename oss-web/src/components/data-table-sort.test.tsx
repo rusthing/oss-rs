@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Th } from "./data-table";
 
 describe("DataTable 可排序表头", () => {
@@ -13,6 +13,18 @@ describe("DataTable 可排序表头", () => {
     expect(html).toContain('tabindex="0"');
     expect(html).toContain('aria-sort="ascending"');
     expect(html).toContain("cursor-pointer");
+  });
+
+  it("Enter 与 Space 均触发排序并阻止页面滚动", () => {
+    const onSort = vi.fn();
+    const element = Th({ sortKey: "create_ms", sort: null, onSort, children: "创建时间" });
+    const preventDefault = vi.fn();
+    for (const key of ["Enter", " "]) {
+      element.props.onKeyDown?.({ key, preventDefault });
+    }
+    expect(onSort).toHaveBeenCalledTimes(2);
+    expect(onSort).toHaveBeenNthCalledWith(1, "create_ms");
+    expect(preventDefault).toHaveBeenCalledTimes(2);
   });
 
   it("静态列不可聚焦且不声明排序状态", () => {
