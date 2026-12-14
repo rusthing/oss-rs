@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -138,12 +139,15 @@ export function TableShell({
   columns,
   headLeft,
   footer,
+  fixedColumns = true,
 }: {
   children: ReactNode;
   minWidth?: number;
   pageKey?: string;
   fill?: boolean;
   seq?: boolean;
+  /** 主列表固定序号、首业务列与末列操作；摘要/弹窗小表可关闭。 */
+  fixedColumns?: boolean;
   total?: number;
   onRefresh?: () => void;
   refreshing?: boolean;
@@ -238,14 +242,26 @@ export function TableShell({
     });
   };
 
-  const wrapCells = (cells: ReactNode, header: boolean): ReactNode =>
-    Children.map(cells, (cell, index) => {
+  const wrapCells = (cells: ReactNode, header: boolean): ReactNode => {
+    const visibleIndexes = Children.toArray(cells)
+      .map((_, index) => index)
+      .filter((index) => !hiddenIndex.has(index));
+    const firstVisible = visibleIndexes[0];
+    const lastVisible = visibleIndexes.at(-1);
+    return Children.map(cells, (cell, index) => {
       const decorated = header ? decorateHead(cell, index) : cell;
       if (!isValidElement(decorated)) return decorated;
-      if (!hiddenIndex.has(index)) return decorated;
       const element = decorated as ReactElement<{ className?: string }>;
-      return cloneElement(element, { className: `${element.props.className ?? ""} hidden` });
+      const stickyClass = fixedColumns && index === firstVisible
+        ? "oss-col-first"
+        : fixedColumns && index === lastVisible
+          ? "oss-col-actions"
+          : "";
+      const hiddenClass = hiddenIndex.has(index) ? "hidden" : "";
+      const className = [element.props.className ?? "", stickyClass, hiddenClass].filter(Boolean).join(" ");
+      return className === element.props.className ? decorated : cloneElement(element, { className });
     });
+  };
 
   let rowNo = 0;
   let colCount = 0;
@@ -360,7 +376,11 @@ export function TableShell({
       )}
 
       <div className={`oss-spec-scroll min-w-0 overflow-auto ${fill ? "min-h-0 flex-1" : ""}`}>
-        <table className="oss-spec-table w-full text-left text-sm" data-density={density} style={{ minWidth }}>
+        <table
+          className="oss-spec-table w-full text-left text-sm"
+          data-density={density}
+          style={{ minWidth, "--oss-seq-w": seq ? "56px" : "0px" } as CSSProperties}
+        >
           {pageKey && (
             <colgroup>
               {seq && <col style={{ width: 56 }} />}

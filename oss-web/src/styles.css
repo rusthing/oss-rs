@@ -185,8 +185,32 @@
   z-index: 8;
 }
 
-.oss-spec-table tbody tr:hover > .oss-col-seq {
+.oss-spec-table tbody tr:hover > .oss-col-seq,
+.oss-spec-table tbody tr:hover > .oss-col-first,
+.oss-spec-table tbody tr:hover > .oss-col-actions {
   background: color-mix(in srgb, var(--color-sunken) 60%, var(--color-surface));
+}
+
+/* 首业务列紧跟序号；操作列固定在右侧。表头必须同时高于普通吸顶表头和表体固定单元格。 */
+.oss-spec-table .oss-col-first {
+  position: sticky;
+  left: var(--oss-seq-w, 56px);
+  z-index: 1;
+  background: var(--color-surface);
+  box-shadow: 1px 0 0 var(--color-line);
+}
+
+.oss-spec-table .oss-col-actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  box-shadow: -1px 0 0 var(--color-line);
+}
+
+.oss-spec-table thead th.oss-col-first,
+.oss-spec-table thead th.oss-col-actions {
+  z-index: 8;
 }
 
 .oss-spec-table thead th .oss-col-resizer {

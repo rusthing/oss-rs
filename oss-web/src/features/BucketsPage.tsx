@@ -12,7 +12,7 @@ import { buckets } from "@/lib/api";
 import type { Bucket, BucketInput, Page } from "@/lib/api";
 import { formatTime, shortId } from "@/lib/format";
 import { useDebounce } from "@/hooks/use-debounce";
-import { Badge, Button, EmptyState, Field, Input, Panel } from "@/components/ui/primitives";
+import { Badge, Button, EmptyState, Field, Hint, Input, Panel } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
 import { TableShell, Th } from "@/components/data-table";
@@ -36,6 +36,7 @@ export function BucketsPage() {
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>({ key: "name", dir: "asc" });
   const [data, setData] = useState<Page<Bucket> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [editorOpen, setEditorOpen] = useState(false);
@@ -51,13 +52,18 @@ export function BucketsPage() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setLoadError(null);
     buckets
       .page({ page, size: 20, keyword: debouncedKeyword, orderBy: sort ? `${sort.key}:${sort.dir}` : "name:asc" })
       .then((result) => {
         if (alive) setData(result ?? null);
       })
       .catch((error: unknown) => {
-        if (alive) toast.error(error instanceof Error ? error.message : "加载存储桶失败");
+        if (alive) {
+          const message = error instanceof Error ? error.message : "加载存储桶失败";
+          setLoadError(message);
+          toast.error(message);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -66,7 +72,7 @@ export function BucketsPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedKeyword, reloadKey]);
+  }, [page, debouncedKeyword, reloadKey, sort]);
 
   const openCreate = () => {
     setEditing(null);
@@ -194,6 +200,18 @@ export function BucketsPage() {
           </div>
         }
       >
+        {loadError && (
+          <div role="alert" className="mb-3">
+            <Hint tone="danger">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>存储桶列表加载失败：{loadError}</span>
+                <Button size="xs" onClick={() => setReloadKey((key) => key + 1)} disabled={loading}>
+                  重试
+                </Button>
+              </div>
+            </Hint>
+          </div>
+        )}
         <TableShell
               pageKey="buckets"
               minWidth={760}
@@ -232,7 +250,7 @@ export function BucketsPage() {
                       <td colSpan={5} className="py-12 text-center text-xs text-muted">正在加载…</td>
                     </tr>
                   )}
-                  {!loading && !rows.length && (
+                  {!loading && !loadError && !rows.length && (
                     <tr>
                       <td colSpan={5}>
                         <EmptyState title="没有匹配的存储桶" description="换个关键字，或新建一个桶开始使用。" />

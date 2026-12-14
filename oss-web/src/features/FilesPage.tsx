@@ -20,7 +20,7 @@ import { buckets, files, uploadFile } from "@/lib/api";
 import type { Bucket, FileRef, Page } from "@/lib/api";
 import { fileKind, formatBytes, formatTime, shortId } from "@/lib/format";
 import { useDebounce } from "@/hooks/use-debounce";
-import { Badge, Button, EmptyState, Field, Input, Panel, Select } from "@/components/ui/primitives";
+import { Badge, Button, EmptyState, Field, Hint, Input, Panel, Select } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
 import { TableShell, Th } from "@/components/data-table";
@@ -47,6 +47,7 @@ export function FilesPage() {
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
   const [data, setData] = useState<Page<FileRef> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -81,6 +82,7 @@ export function FilesPage() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setLoadError(null);
     files
       .page({
         bucketId: selectedBucket || undefined,
@@ -93,7 +95,11 @@ export function FilesPage() {
         if (alive) setData(result ?? null);
       })
       .catch((error: unknown) => {
-        if (alive) toast.error(error instanceof Error ? error.message : "加载文件列表失败");
+        if (alive) {
+          const message = error instanceof Error ? error.message : "加载文件列表失败";
+          setLoadError(message);
+          toast.error(message);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -361,6 +367,18 @@ export function FilesPage() {
           </div>
         }
       >
+        {loadError && (
+          <div role="alert" className="mb-3">
+            <Hint tone="danger">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>文件列表加载失败：{loadError}</span>
+                <Button size="xs" onClick={() => setReloadKey((key) => key + 1)} disabled={loading}>
+                  重试
+                </Button>
+              </div>
+            </Hint>
+          </div>
+        )}
         <TableShell
               pageKey="files"
               minWidth={900}
@@ -400,7 +418,7 @@ export function FilesPage() {
                       <td colSpan={5} className="py-12 text-center text-xs text-muted">正在加载…</td>
                     </tr>
                   )}
-                  {!loading && !rows.length && (
+                  {!loading && !loadError && !rows.length && (
                     <tr>
                       <td colSpan={5}>
                         <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" />
