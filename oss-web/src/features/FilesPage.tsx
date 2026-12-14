@@ -415,12 +415,12 @@ export function FilesPage() {
                 <tbody className="divide-y divide-line">
                   {loading && (
                     <tr>
-                      <td colSpan={5} className="py-12 text-center text-xs text-muted">正在加载…</td>
+                      <td colSpan={7} className="py-12 text-center text-xs text-muted">正在加载…</td>
                     </tr>
                   )}
                   {!loading && !loadError && !rows.length && (
                     <tr>
-                      <td colSpan={5}>
+                      <td colSpan={7}>
                         <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" />
                       </td>
                     </tr>

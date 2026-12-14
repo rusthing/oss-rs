@@ -247,12 +247,12 @@ export function BucketsPage() {
                 <tbody className="divide-y divide-line">
                   {loading && (
                     <tr>
-                      <td colSpan={5} className="py-12 text-center text-xs text-muted">正在加载…</td>
+                      <td colSpan={6} className="py-12 text-center text-xs text-muted">正在加载…</td>
                     </tr>
                   )}
                   {!loading && !loadError && !rows.length && (
                     <tr>
-                      <td colSpan={5}>
+                      <td colSpan={6}>
                         <EmptyState title="没有匹配的存储桶" description="换个关键字，或新建一个桶开始使用。" />
                       </td>
                     </tr>
