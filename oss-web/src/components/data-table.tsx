@@ -414,13 +414,24 @@ export function Th({
   onSort?: (key: string) => void;
 }) {
   const active = sortKey && sort && sort.key === sortKey ? sort.dir : null;
+  const sortable = Boolean(sortKey && onSort);
+  const activate = () => {
+    if (sortKey && onSort) onSort(sortKey);
+  };
   return (
     <th
       scope="col"
-      aria-sort={active === "asc" ? "ascending" : active === "desc" ? "descending" : sortKey ? "none" : undefined}
-      onClick={sortKey && onSort ? () => onSort(sortKey) : undefined}
+      aria-sort={active === "asc" ? "ascending" : active === "desc" ? "descending" : sortable ? "none" : undefined}
+      tabIndex={sortable ? 0 : undefined}
+      onClick={sortable ? activate : undefined}
+      onKeyDown={sortable ? (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          activate();
+        }
+      } : undefined}
       className={`${className} ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"} ${
-        sortKey ? "cursor-pointer select-none" : ""
+        sortable ? "cursor-pointer select-none outline-none focus-visible:bg-accent-soft focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" : ""
       }`}
     >
       {sortKey ? (
