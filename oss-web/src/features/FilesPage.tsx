@@ -23,17 +23,10 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { Badge, Button, EmptyState, Field, Hint, Input, Panel, Select } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
-import { TableShell, Th } from "@/components/data-table";
+import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from "@/components/SpecTable";
+import type { ColumnFilterValues } from "@/components/crud/column-filter";
 
 /** 列设置条目：与表头一一对应（序号列固定保留） */
-const COLUMNS = [
-  { key: "name", label: "文件" },
-  { key: "bucket", label: "存储桶" },
-  { key: "size", label: "大小" },
-  { key: "status", label: "状态" },
-  { key: "create", label: "上传时间" },
-  { key: "ops", label: "操作" },
-];
 
 export function FilesPage() {
   const toast = useToast();
@@ -44,7 +37,8 @@ export function FilesPage() {
   const debouncedKeyword = useDebounce(keyword);
   const [page, setPage] = useState(1);
   /** 排序：默认上传时间倒序；三态循环按后端 `_orderBy` 下发 */
-  const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  const [sort, setSort] = useState<SpecSort | null>(null);
+  const [colFilters, setColFilters] = useState<ColumnFilterValues>({});
   const [data, setData] = useState<Page<FileRef> | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -62,6 +56,73 @@ export function FilesPage() {
   const [deleting, setDeleting] = useState(false);
   const [auditPassword, setAuditPassword] = useState("");
   const [auditError, setAuditError] = useState<string | null>(null);
+
+  const columns: SpecColumn<FileRef>[] = [
+    {
+      key: "name",
+      title: "文件",
+      render: (_value, ref) => (
+        <>
+          <div className="max-w-[240px] truncate font-medium text-ink" title={ref.name}>{ref.name}</div>
+          <div className="font-mono text-[10px] text-muted">obj #{shortId(ref.objId)} · ref #{shortId(ref.id)}</div>
+        </>
+      ),
+      filter: { field: "name", type: "text" },
+    },
+    {
+      key: "bucket",
+      title: "存储桶",
+      render: (_value, ref) => ref.ossBucket?.name ?? "—",
+      filter: { field: "bucket_id", type: "id" },
+    },
+    {
+      key: "size",
+      title: "大小",
+      align: "right",
+      className: "tnum",
+      render: (_value, ref) => formatBytes(ref.ossObj?.size),
+    },
+    {
+      key: "enabled",
+      title: "状态",
+      render: (_value, ref) => (
+        <div className="flex flex-wrap gap-1">
+          <Badge tone={ref.enabled ? "success" : "neutral"}>{ref.enabled ? "启用" : "禁用"}</Badge>
+          {!ref.ossObj?.completed && <Badge tone="warn">未完成</Badge>}
+        </div>
+      ),
+      filter: { field: "enabled", type: "boolean" },
+    },
+    {
+      key: "create_ms",
+      title: "上传时间",
+      render: (_value, ref) => formatTime(ref.createMs),
+      filter: { field: "create_ms", type: "datetime", precision: "datetime" },
+    },
+    {
+      key: "ops",
+      title: "操作",
+      align: "right",
+      render: (_value, ref) => (
+        <div className="flex justify-end gap-1">
+          <Button size="sm" variant="ghost" onClick={() => setPreviewTarget(ref)} disabled={!files.previewUrl(ref)} title="预览">
+            <Eye className="h-3.5 w-3.5" />
+          </Button>
+          <a
+            href={files.downloadUrl(ref)}
+            title="下载"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs text-ink-soft hover:bg-sunken"
+          >
+            <Download className="h-3.5 w-3.5" />
+            下载
+          </a>
+          <Button size="sm" variant="ghost" onClick={() => openDelete(ref)} title="删除引用">
+            <Trash2 className="h-3.5 w-3.5 text-danger" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
   useEffect(() => {
     let alive = true;
@@ -89,7 +150,8 @@ export function FilesPage() {
         page,
         size: 20,
         keyword: debouncedKeyword,
-        orderBy: sort ? `${sort.key}:${sort.dir}` : "create_ms:desc",
+        orderBy: sort ? `${sort.field}:${sort.dir}` : "create_ms:desc",
+        ...specColumnFilterParams(columns, colFilters),
       })
       .then((result) => {
         if (alive) setData(result ?? null);
@@ -108,16 +170,7 @@ export function FilesPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBucket, page, debouncedKeyword, reloadKey, sort]);
-
-  /** 三态：未激活 → 升序 → 降序 → 未激活（回到默认上传时间倒序） */
-  const handleSort = (key: string) => {
-    setPage(1);
-    setSort((current) => {
-      if (current?.key !== key) return { key, dir: "asc" };
-      return current.dir === "asc" ? { key, dir: "desc" } : null;
-    });
-  };
+  }, [selectedBucket, page, debouncedKeyword, reloadKey, sort, colFilters]);
 
   const setBucket = (id: string) => {
     if (id) setParams({ bucket: id });
@@ -379,102 +432,21 @@ export function FilesPage() {
             </Hint>
           </div>
         )}
-        <TableShell
-              pageKey="files"
-              minWidth={900}
-              onRefresh={() => setReloadKey((key) => key + 1)}
-              refreshing={loading}
-              columns={COLUMNS}
-              footer={
-                <div className="flex items-center justify-between text-xs text-muted">
-                  <span className="tnum">
-                    共 {total} 条 · 第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
-                  </span>
-                  <div className="flex gap-2">
-                    <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
-                      上一页
-                    </Button>
-                    <Button size="sm" disabled={page * 20 >= total} onClick={() => setPage((value) => value + 1)}>
-                      下一页
-                    </Button>
-                  </div>
-                </div>
-              }
-            >
-                <thead>
-                  <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                    <Th sortKey="name" sort={sort} onSort={handleSort}>文件</Th>
-                    <Th>存储桶</Th>
-                    <Th align="right">大小</Th>
-                    <Th sortKey="enabled" sort={sort} onSort={handleSort}>状态</Th>
-                    <Th sortKey="create_ms" sort={sort} onSort={handleSort}>上传时间</Th>
-                    <Th align="right">操作</Th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {loading && (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-xs text-muted">正在加载…</td>
-                    </tr>
-                  )}
-                  {!loading && !loadError && !rows.length && (
-                    <tr>
-                      <td colSpan={7}>
-                        <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" />
-                      </td>
-                    </tr>
-                  )}
-                  {rows.map((ref) => (
-                    <tr key={ref.id} className="hover:bg-sunken/60">
-                      <td className="py-3 pr-3">
-                        <div className="max-w-[240px] truncate font-medium text-ink" title={ref.name}>
-                          {ref.name}
-                        </div>
-                        <div className="font-mono text-[10px] text-muted">
-                          obj #{shortId(ref.objId)} · ref #{shortId(ref.id)}
-                        </div>
-                      </td>
-                      <td className="py-3 pr-3 text-xs text-ink-soft">{ref.ossBucket?.name ?? "—"}</td>
-                      <td className="tnum py-3 pr-3 text-right text-xs text-ink-soft">
-                        {formatBytes(ref.ossObj?.size)}
-                      </td>
-                      <td className="py-3 pr-3">
-                        <div className="flex flex-wrap gap-1">
-                          <Badge tone={ref.enabled ? "success" : "neutral"}>
-                            {ref.enabled ? "启用" : "禁用"}
-                          </Badge>
-                          {!ref.ossObj?.completed && <Badge tone="warn">未完成</Badge>}
-                        </div>
-                      </td>
-                      <td className="py-3 pr-3 text-xs text-muted">{formatTime(ref.createMs)}</td>
-                      <td className="py-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setPreviewTarget(ref)}
-                            disabled={!files.previewUrl(ref)}
-                            title="预览"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                          </Button>
-                          <a
-                            href={files.downloadUrl(ref)}
-                            title="下载"
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs text-ink-soft hover:bg-sunken"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            下载
-                          </a>
-                          <Button size="sm" variant="ghost" onClick={() => openDelete(ref)} title="删除引用">
-                            <Trash2 className="h-3.5 w-3.5 text-danger" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-        </TableShell>
+        <SpecTable<FileRef>
+          pageKey="files"
+          minWidth={900}
+          columns={columns}
+          dataSource={rows}
+          rowKey="id"
+          loading={loading}
+          onReload={() => setReloadKey((key) => key + 1)}
+          sort={sort}
+          onSortChange={(next) => { setPage(1); setSort(next); }}
+          columnFilters={colFilters}
+          onColumnFiltersChange={(next) => { setPage(1); setColFilters(next); }}
+          pagination={{ current: page, pageSize: 20, total, onChange: (next) => setPage(next) }}
+          locale={{ emptyText: <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" /> }}
+        />
       </Panel>
 
       <Modal

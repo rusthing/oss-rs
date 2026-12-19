@@ -15,7 +15,7 @@ import type { Bucket, FileRef } from "@/lib/api";
 import { formatBytes, formatTime, shortId } from "@/lib/format";
 import { Badge, Button, EmptyState, Hint, Panel } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/overlay";
-import { TableShell, Th } from "@/components/data-table";
+import { SpecTable, type SpecColumn } from "@/components/SpecTable";
 
 interface OverviewData {
   bucketList: Bucket[];
@@ -70,6 +70,39 @@ export function OverviewPage() {
     { label: "已启用桶", value: data ? String(enabledCount) : unavailable ? "—" : "0", hint: "禁用桶不可上传", icon: ShieldCheck, tone: "text-success" },
     { label: "文件引用", value: data ? String(data.fileCount) : unavailable ? "—" : "0", hint: "全库引用条数", icon: Files, tone: "text-violet" },
     { label: "最近上传", value: data ? String(data.recent.length) : unavailable ? "—" : "0", hint: "最新 6 条记录", icon: HardDrive, tone: "text-info" },
+  ];
+
+  const recentColumns: SpecColumn<FileRef>[] = [
+    {
+      key: "name",
+      title: "文件",
+      render: (_value, ref) => (
+        <>
+          <div className="max-w-[220px] truncate font-medium text-ink" title={ref.name}>{ref.name}</div>
+          <div className="font-mono text-[10px] text-muted">#{shortId(ref.id)}</div>
+        </>
+      ),
+    },
+    { key: "bucket", title: "存储桶", render: (_value, ref) => ref.ossBucket?.name ?? "—" },
+    { key: "size", title: "大小", align: "right", className: "tnum", render: (_value, ref) => formatBytes(ref.ossObj?.size) },
+    { key: "create_ms", title: "上传时间", render: (_value, ref) => formatTime(ref.createMs) },
+    {
+      key: "ops",
+      title: "操作",
+      align: "right",
+      render: (_value, ref) => (
+        <div className="flex justify-end gap-1">
+          {ref.previewUrl && (
+            <a href={files.previewUrl(ref) ?? undefined} target="_blank" rel="noreferrer" title="预览" className="rounded-md p-1.5 text-muted hover:bg-accent-soft hover:text-accent">
+              <Eye className="h-3.5 w-3.5" />
+            </a>
+          )}
+          <a href={files.downloadUrl(ref)} title="下载" className="rounded-md p-1.5 text-muted hover:bg-accent-soft hover:text-accent">
+            <Download className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -128,68 +161,17 @@ export function OverviewPage() {
             </Link>
           }
         >
-          <TableShell minWidth={620} fill={false} seq={false} fixedColumns={false}>
-                <thead>
-                  <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
-                    <Th>文件</Th>
-                    <Th>存储桶</Th>
-                    <Th align="right">大小</Th>
-                    <Th>上传时间</Th>
-                    <Th align="right">操作</Th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {loading && (
-                    <tr>
-                      <td colSpan={5} className="py-10 text-center text-xs text-muted">正在加载…</td>
-                    </tr>
-                  )}
-                  {!loading && !loadError && !data?.recent.length && (
-                    <tr>
-                      <td colSpan={5}>
-                        <EmptyState title="还没有文件引用" description="到文件台上传第一个文件吧。" />
-                      </td>
-                    </tr>
-                  )}
-                  {data?.recent.map((ref) => (
-                    <tr key={ref.id} className="hover:bg-sunken/60">
-                      <td className="py-2.5 pr-3">
-                        <div className="max-w-[220px] truncate font-medium text-ink" title={ref.name}>
-                          {ref.name}
-                        </div>
-                        <div className="font-mono text-[10px] text-muted">#{shortId(ref.id)}</div>
-                      </td>
-                      <td className="py-2.5 pr-3 text-xs text-ink-soft">{ref.ossBucket?.name ?? "—"}</td>
-                      <td className="tnum py-2.5 pr-3 text-right text-xs text-ink-soft">
-                        {formatBytes(ref.ossObj?.size)}
-                      </td>
-                      <td className="py-2.5 pr-3 text-xs text-muted">{formatTime(ref.createMs)}</td>
-                      <td className="py-2.5 text-right">
-                        <div className="flex justify-end gap-1">
-                          {ref.previewUrl && (
-                            <a
-                              href={files.previewUrl(ref) ?? undefined}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="预览"
-                              className="rounded-md p-1.5 text-muted hover:bg-accent-soft hover:text-accent"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                          <a
-                            href={files.downloadUrl(ref)}
-                            title="下载"
-                            className="rounded-md p-1.5 text-muted hover:bg-accent-soft hover:text-accent"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </a>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-          </TableShell>
+          <SpecTable<FileRef>
+            pageKey="overview-recent"
+            minWidth={620}
+            seq={false}
+            fill={false}
+            columns={recentColumns}
+            dataSource={data?.recent ?? []}
+            rowKey="id"
+            loading={loading}
+            locale={{ emptyText: <EmptyState title="还没有文件引用" description="到文件台上传第一个文件吧。" /> }}
+          />
         </Panel>
 
         <div className="space-y-4">
