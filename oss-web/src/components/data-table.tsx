@@ -327,7 +327,6 @@ export function TableShell({
         <div className="flex shrink-0 items-center gap-2 pb-2">
           {headLeft}
           <div className="relative ml-auto flex items-center gap-1">
-            {total !== undefined && <span className="tnum mr-1 text-[11.5px] text-muted">共 {total} 条</span>}
             {onRefresh && (
               <ToolButton
                 label="刷新"

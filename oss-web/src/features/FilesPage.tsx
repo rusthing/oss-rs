@@ -351,7 +351,7 @@ export function FilesPage() {
         className="min-h-0 flex-1"
         bodyClassName="flex min-h-0 flex-1 flex-col p-5"
         title="文件引用"
-        description={`共 ${total} 条引用${selectedBucketName ? ` · 桶 ${selectedBucketName}` : ""}`}
+        description={selectedBucketName ? `桶 ${selectedBucketName}` : undefined}
         actions={
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted" />
@@ -382,14 +382,13 @@ export function FilesPage() {
         <TableShell
               pageKey="files"
               minWidth={900}
-              total={total}
               onRefresh={() => setReloadKey((key) => key + 1)}
               refreshing={loading}
               columns={COLUMNS}
               footer={
                 <div className="flex items-center justify-between text-xs text-muted">
-                  <span>
-                    第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
+                  <span className="tnum">
+                    共 {total} 条 · 第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
                   </span>
                   <div className="flex gap-2">
                     <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>

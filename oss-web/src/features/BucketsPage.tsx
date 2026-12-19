@@ -184,7 +184,6 @@ export function BucketsPage() {
         className="min-h-0 flex-1"
         bodyClassName="flex min-h-0 flex-1 flex-col p-5"
         title="桶列表"
-        description={`共 ${total} 个存储桶`}
         actions={
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted" />
@@ -215,14 +214,13 @@ export function BucketsPage() {
         <TableShell
               pageKey="buckets"
               minWidth={760}
-              total={total}
               onRefresh={() => setReloadKey((key) => key + 1)}
               refreshing={loading}
               columns={COLUMNS}
               footer={
                 <div className="flex items-center justify-between text-xs text-muted">
-                  <span>
-                    第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
+                  <span className="tnum">
+                    共 {total} 条 · 第 {page} / {Math.max(1, Math.ceil(total / 20))} 页
                   </span>
                   <div className="flex gap-2">
                     <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
