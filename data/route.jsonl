@@ -74,3 +74,4 @@
 {"m":"PUT","p":"/oss/bucket","a":"authz","g":"005001001"}
 {"m":"PUT","p":"/oss/obj","a":"authz","g":"005001002"}
 {"m":"PUT","p":"/oss/obj-ref","a":"authz","g":"005002001"}
+{"m":"GET","p":"/oss/openapi.json","a":"authn"}
