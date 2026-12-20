@@ -11,7 +11,7 @@ import {
 import { buckets } from "@/lib/api";
 import type { Bucket, BucketInput, Page } from "@/lib/api";
 import { formatTime, shortId } from "@/lib/format";
-import { useDebounce } from "@/hooks/use-debounce";
+import { useDebounced } from "@/lib/use-debounce";
 import { Badge, Button, EmptyState, Field, Hint, Input, Panel } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
@@ -25,7 +25,7 @@ const EMPTY_FORM: BucketInput = { name: "", remark: null, enabled: true };
 export function BucketsPage() {
   const toast = useToast();
   const [keyword, setKeyword] = useState("");
-  const debouncedKeyword = useDebounce(keyword);
+  const debouncedKeyword = useDebounced(keyword);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<SpecSort | null>({ field: "name", dir: "asc" });
   const [colFilters, setColFilters] = useState<ColumnFilterValues>({});

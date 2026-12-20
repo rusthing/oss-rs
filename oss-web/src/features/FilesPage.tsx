@@ -19,7 +19,7 @@ import {
 import { buckets, files, uploadFile } from "@/lib/api";
 import type { Bucket, FileRef, Page } from "@/lib/api";
 import { fileKind, formatBytes, formatTime, shortId } from "@/lib/format";
-import { useDebounce } from "@/hooks/use-debounce";
+import { useDebounced } from "@/lib/use-debounce";
 import { Badge, Button, EmptyState, Field, Hint, Input, Panel, Select } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
@@ -34,7 +34,7 @@ export function FilesPage() {
   const selectedBucket = params.get("bucket") ?? "";
   const [bucketList, setBucketList] = useState<Bucket[]>([]);
   const [keyword, setKeyword] = useState("");
-  const debouncedKeyword = useDebounce(keyword);
+  const debouncedKeyword = useDebounced(keyword);
   const [page, setPage] = useState(1);
   /** 排序：默认上传时间倒序；三态循环按后端 `_orderBy` 下发 */
   const [sort, setSort] = useState<SpecSort | null>(null);
