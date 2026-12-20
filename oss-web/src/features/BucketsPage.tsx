@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { buckets } from "@/lib/api";
 import type { Bucket, BucketInput, Page } from "@/lib/api";
-import { formatTime, shortId } from "@/lib/format";
+import { formatMs, shortId } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounce";
 import { Badge, Button, EmptyState, Field, Hint, Input, Panel } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
@@ -76,7 +76,7 @@ export function BucketsPage() {
     {
       key: "create_ms",
       title: "创建时间",
-      render: (_value, bucket) => formatTime(bucket.createMs),
+      render: (_value, bucket) => formatMs(bucket.createMs),
       filter: { field: "create_ms", type: "datetime", precision: "datetime" },
     },
     {

@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import { buckets, files, uploadFile } from "@/lib/api";
 import type { Bucket, FileRef, Page } from "@/lib/api";
-import { fileKind, formatBytes, formatTime, shortId } from "@/lib/format";
+import { fileKind } from "@/lib/file-kind";
+import { formatBytes, formatMs, shortId } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounce";
 import { Badge, Button, EmptyState, Field, Hint, Input, Panel, Select } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
@@ -96,7 +97,7 @@ export function FilesPage() {
     {
       key: "create_ms",
       title: "上传时间",
-      render: (_value, ref) => formatTime(ref.createMs),
+      render: (_value, ref) => formatMs(ref.createMs),
       filter: { field: "create_ms", type: "datetime", precision: "datetime" },
     },
     {

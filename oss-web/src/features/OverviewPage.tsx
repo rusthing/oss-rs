@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { buckets, files } from "@/lib/api";
 import type { Bucket, FileRef } from "@/lib/api";
-import { formatBytes, formatTime, shortId } from "@/lib/format";
+import { formatBytes, formatMs, shortId } from "@/lib/format";
 import { Badge, Button, EmptyState, Hint, Panel } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/overlay";
 import { SpecTable, type SpecColumn } from "@/components/SpecTable";
@@ -85,7 +85,7 @@ export function OverviewPage() {
     },
     { key: "bucket", title: "存储桶", render: (_value, ref) => ref.ossBucket?.name ?? "—" },
     { key: "size", title: "大小", align: "right", className: "tnum", render: (_value, ref) => formatBytes(ref.ossObj?.size) },
-    { key: "create_ms", title: "上传时间", render: (_value, ref) => formatTime(ref.createMs) },
+    { key: "create_ms", title: "上传时间", render: (_value, ref) => formatMs(ref.createMs) },
     {
       key: "ops",
       title: "操作",
