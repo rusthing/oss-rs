@@ -73,12 +73,14 @@ export function FilesPage() {
     {
       key: "bucket",
       title: "存储桶",
+      width: 200,
       render: (_value, ref) => ref.ossBucket?.name ?? "—",
       filter: { field: "bucket_id", type: "id" },
     },
     {
       key: "size",
       title: "大小",
+      width: 100,
       align: "right",
       className: "tnum",
       render: (_value, ref) => formatBytes(ref.ossObj?.size),
@@ -97,6 +99,7 @@ export function FilesPage() {
     {
       key: "create_ms",
       title: "上传时间",
+      width: 150,
       render: (_value, ref) => formatMs(ref.createMs),
       filter: { field: "create_ms", type: "datetime", precision: "datetime" },
     },

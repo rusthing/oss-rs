@@ -64,6 +64,7 @@ export function BucketsPage() {
     {
       key: "remark",
       title: "备注",
+      width: 240,
       render: (_value, bucket) => (bucket.remark || <span className="text-muted">—</span>),
       filter: { field: "remark", type: "text" },
     },
@@ -76,6 +77,7 @@ export function BucketsPage() {
     {
       key: "create_ms",
       title: "创建时间",
+      width: 150,
       render: (_value, bucket) => formatMs(bucket.createMs),
       filter: { field: "create_ms", type: "datetime", precision: "datetime" },
     },
