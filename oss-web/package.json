@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "manifest": "node scripts/export-page-components.mjs oss",
-    "kit:check": "node scripts/frontend-kit.mjs check"
+    "kit:check": "node scripts/frontend-kit.mjs check",
+    "spec:lint": "node scripts/spec-lint.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",
