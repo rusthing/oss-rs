@@ -12,7 +12,7 @@ import { buckets } from "@/lib/api";
 import type { Bucket, BucketInput, Page } from "@/lib/api";
 import { formatMs, shortId } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounce";
-import { Badge, Button, EmptyState, Field, Hint, Input, Panel } from "@/components/ui/primitives";
+import { Badge, Button, Checkbox, EmptyState, Field, Hint, Input, Panel } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from "@/components/SpecTable";
@@ -314,15 +314,11 @@ export function BucketsPage() {
               maxLength={50}
             />
           </Field>
-          <label className="flex items-center gap-2 text-sm text-ink-soft">
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-accent"
-              checked={form.enabled}
-              onChange={(event) => setForm((current) => ({ ...current, enabled: event.target.checked }))}
-            />
-            启用该存储桶（禁用后无法上传）
-          </label>
+          <Checkbox
+            checked={form.enabled}
+            onChange={(checked) => setForm((current) => ({ ...current, enabled: checked }))}
+            label="启用该存储桶（禁用后无法上传）"
+          />
         </form>
       </Modal>
 
