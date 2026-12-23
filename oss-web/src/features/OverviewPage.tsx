@@ -13,7 +13,7 @@ import {
 import { buckets, files } from "@/lib/api";
 import type { Bucket, FileRef } from "@/lib/api";
 import { formatBytes, formatMs, shortId } from "@/lib/format";
-import { Badge, Button, EmptyState, Hint, Panel } from "@/components/ui/primitives";
+import { Badge, Button, EmptyState, Hint, Panel, StatCard, StatCardRow } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/overlay";
 import { SpecTable, type SpecColumn } from "@/components/SpecTable";
 
@@ -66,10 +66,10 @@ export function OverviewPage() {
   const enabledCount = data?.bucketList.filter((bucket) => bucket.enabled).length ?? 0;
   const unavailable = !data && Boolean(loadError);
   const stats = [
-    { label: "存储桶", value: data ? String(data.bucketList.length) : unavailable ? "—" : "0", hint: `其中 ${enabledCount} 个已启用`, icon: Database, tone: "text-accent" },
-    { label: "已启用桶", value: data ? String(enabledCount) : unavailable ? "—" : "0", hint: "禁用桶不可上传", icon: ShieldCheck, tone: "text-success" },
-    { label: "文件引用", value: data ? String(data.fileCount) : unavailable ? "—" : "0", hint: "全库引用条数", icon: Files, tone: "text-violet" },
-    { label: "最近上传", value: data ? String(data.recent.length) : unavailable ? "—" : "0", hint: "最新 6 条记录", icon: HardDrive, tone: "text-info" },
+    { label: "存储桶", value: data ? String(data.bucketList.length) : unavailable ? "—" : "0", hint: `其中 ${enabledCount} 个已启用`, icon: Database },
+    { label: "已启用桶", value: data ? String(enabledCount) : unavailable ? "—" : "0", hint: "禁用桶不可上传", icon: ShieldCheck },
+    { label: "文件引用", value: data ? String(data.fileCount) : unavailable ? "—" : "0", hint: "全库引用条数", icon: Files },
+    { label: "最近上传", value: data ? String(data.recent.length) : unavailable ? "—" : "0", hint: "最新 6 条记录", icon: HardDrive },
   ];
 
   const recentColumns: SpecColumn<FileRef>[] = [
@@ -138,18 +138,17 @@ export function OverviewPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map(({ label, value, hint, icon: Icon, tone }) => (
-          <div key={label} className="rounded-panel border border-line bg-surface p-4 shadow-panel">
-            <div className="flex items-start justify-between">
-              <span className="text-xs font-medium text-muted">{label}</span>
-              <Icon className={`h-4 w-4 ${tone}`} />
-            </div>
-            <div className="tnum mt-2 text-2xl font-semibold text-ink">{value}</div>
-            <div className="mt-1 text-[11px] text-muted">{hint}</div>
-          </div>
+      <StatCardRow storageKey="oss-overview" title="存储概览" cols="sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map(({ label, value, hint, icon: Icon }) => (
+          <StatCard
+            key={label}
+            label={label}
+            value={value}
+            footer={hint}
+            icon={<Icon className="h-4 w-4" />}
+          />
         ))}
-      </div>
+      </StatCardRow>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
         <Panel
