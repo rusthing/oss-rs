@@ -24,6 +24,7 @@ import { useDebounced } from "@/lib/use-debounce";
 import { Badge, Button, EmptyState, Field, Hint, Input, Panel, Select } from "@/components/ui/primitives";
 import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
+import { orderByParam } from "@/lib/table-sort";
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from "@/components/SpecTable";
 import type { ColumnFilterValues } from "@/components/crud/column-filter";
 
@@ -38,7 +39,7 @@ export function FilesPage() {
   const debouncedKeyword = useDebounced(keyword);
   const [page, setPage] = useState(1);
   /** 排序：默认上传时间倒序；三态循环按后端 `_orderBy` 下发 */
-  const [sort, setSort] = useState<SpecSort | null>(null);
+  const [sorts, setSorts] = useState<SpecSort[]>([]);
   const [colFilters, setColFilters] = useState<ColumnFilterValues>({});
   const [data, setData] = useState<Page<FileRef> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -154,7 +155,7 @@ export function FilesPage() {
         page,
         size: 20,
         keyword: debouncedKeyword,
-        orderBy: sort ? `${sort.field}:${sort.dir}` : "create_ms:desc",
+        orderBy: orderByParam(sorts, "create_ms:desc"),
         ...specColumnFilterParams(columns, colFilters),
       })
       .then((result) => {
@@ -174,7 +175,7 @@ export function FilesPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBucket, page, debouncedKeyword, reloadKey, sort, colFilters]);
+  }, [selectedBucket, page, debouncedKeyword, reloadKey, sorts, colFilters]);
 
   const setBucket = (id: string) => {
     if (id) setParams({ bucket: id });
@@ -444,8 +445,8 @@ export function FilesPage() {
           rowKey="id"
           loading={loading}
           onReload={() => setReloadKey((key) => key + 1)}
-          sort={sort}
-          onSortChange={(next) => { setPage(1); setSort(next); }}
+          sorts={sorts}
+          onSortsChange={(next) => { setPage(1); setSorts(next); }}
           columnFilters={colFilters}
           onColumnFiltersChange={(next) => { setPage(1); setColFilters(next); }}
           pagination={{ current: page, pageSize: 20, total, onChange: (next) => setPage(next) }}
