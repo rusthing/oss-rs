@@ -458,7 +458,6 @@ export function FilesPage() {
         open={!!previewTarget}
         title={previewTarget ? `预览 · ${previewTarget.name}` : "预览"}
         onClose={() => setPreviewTarget(null)}
-        dismissable
         width="max-w-5xl"
       >
         {previewTarget && previewBody(previewTarget)}
@@ -468,7 +467,6 @@ export function FilesPage() {
         open={!!deleteTarget}
         title="删除文件引用"
         onClose={closeDelete}
-        dismissable={!deleting}
         footer={
           <>
             <Button size="sm" onClick={closeDelete} disabled={deleting}>取消</Button>

@@ -285,7 +285,6 @@ export function BucketsPage() {
         open={editorOpen}
         title={editing ? `编辑存储桶 · ${editing.name}` : "新建存储桶"}
         onClose={() => setEditorOpen(false)}
-        dismissable={!saving}
         footer={
           <>
             <Button size="sm" onClick={() => setEditorOpen(false)}>取消</Button>
@@ -327,7 +326,6 @@ export function BucketsPage() {
         open={!!deleteTarget}
         title={`删除存储桶 · ${deleteTarget?.name ?? ""}`}
         onClose={closeDelete}
-        dismissable={!deleting}
         footer={
           <>
             <Button size="sm" onClick={closeDelete} disabled={deleting}>取消</Button>
