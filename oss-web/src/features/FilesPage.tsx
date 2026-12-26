@@ -26,6 +26,9 @@ import { Modal, useToast } from "@/components/ui/overlay";
 import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-password";
 import { orderByParam } from "@/lib/table-sort";
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from "@/components/SpecTable";
+import { columnValuesLoader } from "@/lib/crud-api";
+
+const loadColumnValues = columnValuesLoader("/oss/obj-ref");
 import type { ColumnFilterValues } from "@/components/crud/column-filter";
 
 /** 列设置条目：与表头一一对应（序号列固定保留） */
@@ -76,7 +79,7 @@ export function FilesPage() {
       title: "存储桶",
       width: 200,
       render: (_value, ref) => ref.ossBucket?.name ?? "—",
-      filter: { field: "bucket_id", type: "id" },
+      filter: { field: "bucket_id", type: "id", dbValues: true },
     },
     {
       key: "size",
@@ -449,6 +452,7 @@ export function FilesPage() {
           onSortsChange={(next) => { setPage(1); setSorts(next); }}
           columnFilters={colFilters}
           onColumnFiltersChange={(next) => { setPage(1); setColFilters(next); }}
+          loadColumnValues={loadColumnValues}
           pagination={{ current: page, pageSize: 20, total, onChange: (next) => setPage(next) }}
           locale={{ emptyText: <EmptyState title="没有文件引用" description="选一个桶并上传文件，或换个搜索关键字。" /> }}
         />

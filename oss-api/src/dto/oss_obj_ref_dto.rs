@@ -5,6 +5,7 @@ pub struct OssObjRefDto {
     /// 对象ID
     pub obj_id: u64,
     /// 存储桶ID
+    /// @values
     pub bucket_id: u64,
     /// 名称
     /// @len 1..=100
