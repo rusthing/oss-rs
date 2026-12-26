@@ -19,6 +19,7 @@
 {"m":"GET","p":"/oss/bucket/search/list","a":"authz","g":"005001001"}
 {"m":"GET","p":"/oss/bucket/search/list-ex","a":"authz","g":"005001001"}
 {"m":"GET","p":"/oss/bucket/search/page","a":"authz","g":"005001001"}
+{"m":"GET","p":"/oss/bucket/search/values","a":"authz","g":"005001001"}
 {"m":"GET","p":"/oss/bucket/search/page-ex","a":"authz","g":"005001001"}
 {"m":"GET","p":"/oss/bucket/search/{id}","a":"authz","g":"005001001"}
 {"m":"GET","p":"/oss/bucket/{id}","a":"authz","g":"005001001"}
@@ -39,6 +40,7 @@
 {"m":"GET","p":"/oss/obj-ref/search/list","a":"authz","g":"005002001"}
 {"m":"GET","p":"/oss/obj-ref/search/list-ex","a":"authz","g":"005002001"}
 {"m":"GET","p":"/oss/obj-ref/search/page","a":"authz","g":"005002001"}
+{"m":"GET","p":"/oss/obj-ref/search/values","a":"authz","g":"005002001"}
 {"m":"GET","p":"/oss/obj-ref/search/page-ex","a":"authz","g":"005002001"}
 {"m":"GET","p":"/oss/obj-ref/search/{id}","a":"authz","g":"005002001"}
 {"m":"GET","p":"/oss/obj-ref/{id}","a":"authz","g":"005002001"}
@@ -55,6 +57,7 @@
 {"m":"GET","p":"/oss/obj/search/list","a":"authz","g":"005001002"}
 {"m":"GET","p":"/oss/obj/search/list-ex","a":"authz","g":"005001002"}
 {"m":"GET","p":"/oss/obj/search/page","a":"authz","g":"005001002"}
+{"m":"GET","p":"/oss/obj/search/values","a":"authz","g":"005001002"}
 {"m":"GET","p":"/oss/obj/search/page-ex","a":"authz","g":"005001002"}
 {"m":"GET","p":"/oss/obj/search/{id}","a":"authz","g":"005001002"}
 {"m":"GET","p":"/oss/obj/{id}","a":"authz","g":"005001002"}
