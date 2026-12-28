@@ -138,7 +138,7 @@ export function OverviewPage() {
         </div>
       )}
 
-      <StatCardRow storageKey="oss-overview" title="存储概览" cols="sm:grid-cols-2 xl:grid-cols-4">
+      <StatCardRow storageKey="oss-overview" title="存储概览">
         {stats.map(({ label, value, hint, icon: Icon }) => (
           <StatCard
             key={label}
