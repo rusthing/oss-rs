@@ -18,10 +18,22 @@ import { AuditPasswordField, verifyAuditPassword } from "@/components/ui/audit-p
 import { orderByParam } from "@/lib/table-sort";
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from "@/components/SpecTable";
 import type { ColumnFilterValues } from "@/components/crud/column-filter";
+import { listImportConfig } from "@/lib/list-import";
 
 const EMPTY_FORM: BucketInput = { name: "", remark: null, enabled: true };
 
 /** 列设置条目：与表头一一对应（序号列固定保留） */
+
+/** 列表导入：经 adm 代理走 IEH，逐行调用 `POST /oss/bucket`。 */
+const importConfig = listImportConfig({
+  prefix: "/oss/bucket",
+  title: "存储桶",
+  columns: [
+    { label: "名称", field: "name", required: true },
+    { label: "备注", field: "remark" },
+    { label: "启用", field: "enabled", kind: 3 },
+  ],
+});
 
 export function BucketsPage() {
   const toast = useToast();
@@ -262,6 +274,7 @@ export function BucketsPage() {
         )}
         <SpecTable<Bucket>
           pageKey="buckets"
+          importConfig={importConfig}
           minWidth={760}
           columns={columns}
           dataSource={rows}
