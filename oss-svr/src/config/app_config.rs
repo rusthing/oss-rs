@@ -79,7 +79,7 @@ pub struct AppConfig {
     #[serde(default = "IdWorkerConfig::default")]
     pub id_worker: IdWorkerConfig,
     /// API 客户端表（键是逻辑名，如 `jobx`）。孤儿对象清理向 jobx 注册计划时用；
-    /// 没配时跳过注册，手工调 `POST /oss/obj/delete-orphaned` 仍可用。
+    /// 没配时跳过注册，孤儿行不会被自动回收（也没有手工 HTTP 入口）。
     #[serde(default)]
     pub api: HashMap<String, robotech::api_client::ApiClientConfig>,
     /// Redis。jobx 执行器从 Stream 收任务；没配时跳过注册。

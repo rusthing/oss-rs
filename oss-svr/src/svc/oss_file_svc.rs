@@ -627,6 +627,13 @@ impl OssFileSvc {
                 )));
             }
             hasher.update(&chunk);
+            // 缓存里可能攒着上几个小切片。下面两个分支会直接写本次切片，必须先把缓存
+            // 落盘，否则字节会按「本次切片 → 之前的缓存」的顺序进文件：内容顺序错乱，
+            // 客户端没带 hash 时服务端算出的 hash 对应的正是错乱后的内容，坏数据静默落库。
+            if chunk_size >= buffer_size && !buffer.is_empty() {
+                file.write_all(&buffer).await?;
+                buffer.clear();
+            }
             if chunk_size == buffer_size {
                 trace!("切片大小 == 缓存大小，直接写入盘(没有用到缓存)");
                 file.write_all(&chunk).await?;

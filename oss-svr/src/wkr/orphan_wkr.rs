@@ -20,8 +20,9 @@
 //!
 //! ## 手工兜底
 //!
-//! 清理能力本身是 svc 方法，`POST /oss/obj/delete-orphaned` 仍然可以直接触发一次全量清理
-//! （不带宽限、不分批），用于「刚删完一批引用、想立刻把文件也清掉」的场景。
+//! 清理能力本身是 svc 方法（[`OssObjSvc::cleanup_orphaned`] / [`OssObjSvc::delete_orphaned`]），
+//! 但**没有任何 HTTP 路由**暴露它（`oss_obj_router` 只注册了 `crud`）：孤儿行只能等下一轮
+//! 计划任务回收。不要按注释里的路径去找接口——没有这个端点，排障时白跑一趟。
 
 use async_trait::async_trait;
 use jobx_api::vo::JobxTaskVo;
@@ -69,14 +70,14 @@ pub async fn setup_orphan_clean_wkr(
     changed: &Option<HashMap<String, config::Value>>,
 ) -> anyhow::Result<()> {
     if !cfg.enabled {
-        info!("[oss-clean-job] enabled=false，不注册孤儿对象清理（手工接口仍可用）");
+        info!("[oss-clean-job] enabled=false，不注册孤儿对象清理（孤儿行不会被自动回收）");
         return Ok(());
     }
     // 环境里没有 jobx（本地单机 / 联调）不是配置写错：跳过即可
     if !apis.contains_key("jobx") {
         warn!(
             "没有 [api.jobx] 客户端配置，跳过孤儿对象清理注册：\
-             oss_obj 的孤儿行需要手工 POST /oss/obj/delete-orphaned"
+             oss_obj 的孤儿行不会被自动回收（也没有手工 HTTP 入口）"
         );
         return Ok(());
     }
@@ -105,7 +106,7 @@ pub async fn setup_orphan_clean_wkr(
     if let Err(e) = register(cfg, exec, job).await {
         error!(
             "孤儿对象清理未注册，本次启动不自动清理（上传下载不受影响，\
-             `POST /oss/obj/delete-orphaned` 仍可手工触发）：{e:#}"
+             孤儿行留到下次注册成功后回收）：{e:#}"
         );
     }
     Ok(())
