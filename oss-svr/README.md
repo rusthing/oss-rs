@@ -268,7 +268,10 @@ epoch 或固定 `node` 时才添加：
 
 ```toml
 [id-worker]
-epoch = 1758108749211                  # 纪元时间戳（毫秒），默认见 idworker 的 IdWorkerConfig
+# epoch 按 epoch_precision 的单位计数：默认精度 1 = 0.1ms，即「毫秒数 × 10」，不是毫秒。
+# 不写就用 idworker 的默认值 1758159446615（原点约 1975-07，与既有 ID 连续可比）；
+# 默认值不要改，改了新旧 ID 不可比、按 ID 排序与分页会错乱（ID 断层）。
+epoch = 1758159446615
 node = 1                               # 可选；不写 = 自动分配（0 ~ 2^node-bits-1，默认 6 位即 0-63）
 ```
 
